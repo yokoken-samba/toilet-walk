@@ -89,7 +89,7 @@
 
 <script>
 // ===== 定数 =====
-const K = 6;              // ゲーム内の秒 / 現実の1秒
+const K = 12;             // ゲーム内の秒 / 現実の1秒（便意2倍速に合わせて移動も2倍速）
 const WALK = 1.4;         // 成人男性の歩行速度 m/s（時速約5km）
 const RADIUS = 1000;      // 読み込む範囲（m）
 const ENTER_DIST = 28;    // 建物に入れる距離（m）
@@ -274,8 +274,9 @@ function buildWorld(data, ward, lat0, lon0) {
   for (const [id, root] of comp) {
     if (root !== best) continue;
     const p = nodes.get(id), deg = (adj.get(id) || []).length;
-    // 交差点（3方向以上）を優先し、なければ道の途中（2方向）
-    const dd = Math.hypot(p.x, p.y) + (deg >= 3 ? 0 : deg === 2 ? 150 : 1e6);
+    // 交差点（3方向以上）を優先し、なければ道の途中（2方向）。トイレのすぐ横は避ける
+    const near = pois.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 250);
+    const dd = Math.hypot(p.x, p.y) + (deg >= 3 ? 0 : deg === 2 ? 150 : 1e6) + (near ? 1e5 : 0);
     if (dd < sd) { sd = dd; start = id; }
   }
   return { ward, lat0, lon0, nodes, adj, pois, start, unproj };
