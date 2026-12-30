@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>限界トイレウォーク 23区</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; background: #f3efe6; color: #2b2b2b; }
+  #app { max-width: 560px; margin: 0 auto; padding: 10px; }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 1.15rem; margin: 4px 0; }
+  #clock { font-weight: bold; font-variant-numeric: tabular-nums; }
+  .meter { position: relative; height: 30px; background: #ddd; border-radius: 15px; overflow: hidden; margin: 6px 0; }
+  #bowelBar { height: 100%; width: 0; background: #6cbf6c; transition: width .1s linear, background .3s; }
+  #bowelText { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: bold; text-shadow: 0 0 3px #fff; }
+  #stats { display: flex; justify-content: space-between; font-size: .85rem; color: #555; }
+  #scene { background: #fff; border-radius: 12px; padding: 10px; margin: 8px 0; display: flex; gap: 10px; align-items: center; min-height: 92px; }
+  #face { font-size: 3.2rem; line-height: 1; }
+  #face.shake { animation: shake .25s infinite; }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+  #where { font-weight: bold; }
+  #ahead { font-size: .85rem; color: #666; margin-top: 4px; }
+  #busy { background: #fff8e0; border-radius: 10px; padding: 8px; margin-bottom: 8px; }
+  .pbar { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  #busyBar { height: 100%; background: #e0a030; width: 0; }
+  #promptText { font-weight: bold; margin: 4px 0 6px; }
+  #choices button, #tools button, #modal button { font-size: 1rem; padding: 10px 12px; margin: 3px; border: none; border-radius: 10px; background: #4a7bd0; color: #fff; cursor: pointer; }
+  #choices button.def { outline: 3px solid #f0c040; }
+  #choices button.danger { background: #d0504a; }
+  #choices button.good { background: #3aa060; }
+  #tools { display: flex; gap: 6px; margin: 6px 0; }
+  #tools button { flex: 1; background: #666; }
+  #tools button:disabled { opacity: .4; }
+  #tools button.on { background: #d07a2a; }
+  #log { background: #fff; border-radius: 10px; padding: 8px; font-size: .85rem; height: 180px; overflow-y: auto; }
+  #log p { margin: 3px 0; }
+  #log .bad { color: #c03030; }
+  #log .good { color: #2a8a4a; }
+  #log .info { color: #3a5fa0; }
+  .hidden { display: none !important; }
+  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 2000; }
+  #modal { background: #fff; border-radius: 14px; padding: 16px; width: min(94vw, 520px); max-height: 92vh; overflow-y: auto; }
+  #modal h2 { margin-top: 0; text-align: center; }
+  #mapWrap { position: fixed; inset: 0; z-index: 1500; background: #000; display: flex; flex-direction: column; }
+  #map { flex: 1; }
+  #mapWrap .bar { background: #222; color: #fff; padding: 8px; display: flex; justify-content: space-between; align-items: center; font-size: .9rem; }
+  #mapWrap button { font-size: 1rem; padding: 8px 14px; border: none; border-radius: 8px; background: #4a7bd0; color: #fff; }
+  #endMap { height: 240px; border-radius: 10px; margin: 8px 0; }
+  .emo { font-size: 18px; line-height: 26px; text-align: center; background: #fff; border: 2px solid #4a7bd0; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .emo.me { font-size: 24px; line-height: 36px; background: #ffe36b; border: 3px solid #d0504a; }
+  .small { font-size: .8rem; color: #777; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1>🚽 限界トイレウォーク 23区</h1><div id="clock"></div></header>
+  <div class="meter"><div id="bowelBar"></div><span id="bowelText">便意 0%</span></div>
+  <div id="stats"><span id="speed"></span><span id="dist"></span><span id="area"></span></div>
+  <div id="scene"><div id="face">🙂</div><div><div id="where"></div><div id="ahead"></div></div></div>
+  <div id="busy" class="hidden"><div id="busyLabel"></div><div class="pbar"><div id="busyBar"></div></div></div>
+  <div id="promptText"></div>
+  <div id="choices"></div>
+  <div id="tools">
+    <button id="runBtn" onclick="toggleRun()">🏃 走る</button>
+    <button id="mapBtn" onclick="openMap()">🗺️ 地図を見る（5）</button>
+  </div>
+  <div id="log"></div>
+  <p class="small">地図データ © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap contributors</a></p>
+</div>
+
+<div id="mapWrap" class="hidden">
+  <div class="bar"><span>📱 立ち止まって地図を確認中…（便意は待ってくれない）</span><button onclick="closeMap()">閉じて歩く</button></div>
+  <div id="map"></div>
+</div>
+
+<div id="overlay"><div id="modal"></div></div>
+
+<script>
+// ===== 定数 =====
+const K = 6;              // ゲーム内の秒 / 現実の1秒
+const WALK = 1.4;         // 成人男性の歩行速度 m/s（時速約5km）
+const RADIUS = 1000;      // 読み込む範囲（m）
+const ENTER_DIST = 28;    // 建物に入れる距離（m）
+const MAP_USES = 5;
+const ENDPOINTS = [
+  "https://overpass.private.coffee/api/interpreter",
+  "https://overpass-api.de/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
+const WARDS = [
+  ["千代田区", 35.6940, 139.7536], ["中央区", 35.6706, 139.7720], ["港区", 35.6581, 139.7516],
+  ["新宿区", 35.6938, 139.7034], ["文京区", 35.7080, 139.7522], ["台東区", 35.7126, 139.7800],
+  ["墨田区", 35.7107, 139.8015], ["江東区", 35.6728, 139.8171], ["品川区", 35.6092, 139.7302],
+  ["目黒区", 35.6414, 139.6982], ["大田区", 35.5613, 139.7160], ["世田谷区", 35.6464, 139.6532],
+  ["渋谷区", 35.6640, 139.6982], ["中野区", 35.7074, 139.6638], ["杉並区", 35.6995, 139.6364],
+  ["豊島区", 35.7262, 139.7166], ["北区", 35.7528, 139.7337], ["荒川区", 35.7360, 139.7834],
+  ["板橋区", 35.7512, 139.7092], ["練馬区", 35.7356, 139.6517], ["足立区", 35.7750, 139.8045],
+  ["葛飾区", 35.7434, 139.8472], ["江戸川区", 35.7067, 139.8683],
+];
+const MAJOR = /^(trunk|primary|secondary|tertiary)/;
+const KIND = {
+  konbini: { emoji: "🏪", label: "コンビニ" },
+  depart: { emoji: "🏬", label: "デパート" },
+  park: { emoji: "🚻", label: "公衆トイレ" },
+};
+
+const $ = (id) => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
+
+let S = null;       // ゲーム状態
+let W = null;       // 読み込んだ街のデータ
+let gameMap = null, mapLayer = null, endMap = null;
+
+// ===== 地図データ =====
+async function overpass(q) {
+  for (const url of ENDPOINTS) {
+    try {
+      const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (r.ok) return await r.json();
+    } catch {}
+  }
+  throw new Error("地図データを取得できませんでした。少し待ってからもう一度お試しください。");
+}
+
+async function loadWorld() {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const [ward, wl, wo] = pick(WARDS);
+    const ang = rand(0, Math.PI * 2), d = rand(0, 900);
+    const lat0 = wl + (d * Math.cos(ang)) / 110540;
+    const lon0 = wo + (d * Math.sin(ang)) / (111320 * Math.cos((wl * Math.PI) / 180));
+    const A = `around:${RADIUS},${lat0},${lon0}`;
+    const q = `[out:json][timeout:40];
+way(${A})[highway~"^(trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|footway|path|trunk_link|primary_link|secondary_link|tertiary_link)$"][footway!~"^(sidewalk|crossing)$"][access!~"^(private|no)$"]->.r;
+.r out body;
+.r >;
+out skel qt;
+(nwr(${A})[shop~"^(convenience|department_store|mall)$"];nwr(${A})[amenity=toilets][access!~"^(private|no|customers)$"];)->.p;
+.p out body bb;`;
+    const data = await overpass(q);
+    const w = buildWorld(data, ward, lat0, lon0);
+    if (w && w.pois.length >= 3) return w;
+  }
+  throw new Error("トイレのありそうな場所が見つかりませんでした。もう一度お試しください。");
+}
+
+function buildWorld(data, ward, lat0, lon0) {
+  const cos0 = Math.cos((lat0 * Math.PI) / 180);
+  const proj = (lat, lon) => ({ x: (lon - lon0) * 111320 * cos0, y: (lat - lat0) * 110540 });
+  const unproj = (p) => [lat0 + p.y / 110540, lon0 + p.x / (111320 * cos0)];
+  const nodes = new Map(), adj = new Map(), pois = [];
+  const roads = [];
+  for (const e of data.elements) {
+    if (e.type === "node" && e.lat !== undefined) nodes.set(e.id, proj(e.lat, e.lon));
+    if (e.tags?.highway && e.type === "way") roads.push(e);
+    const t = e.tags || {};
+    let kind = null;
+    if (t.shop === "convenience") kind = "konbini";
+    else if (t.shop === "department_store" || t.shop === "mall") kind = "depart";
+    else if (t.amenity === "toilets") kind = "park";
+    if (!kind) continue;
+    let p, rect = null;
+    if (e.type === "node") p = proj(e.lat, e.lon);
+    else if (e.bounds) {
+      const a = proj(e.bounds.minlat, e.bounds.minlon), b = proj(e.bounds.maxlat, e.bounds.maxlon);
+      rect = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+      p = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    } else continue;
+    let name = t.name || t.brand || (kind === "park" ? "公衆トイレ" : KIND[kind].label);
+    if (t.branch && !name.includes(t.branch)) name += ` ${t.branch}${t.branch.endsWith("店") ? "" : "店"}`;
+    if (kind === "park" && !/トイレ|便所/.test(name)) name += "（トイレ）";
+    pois.push({ kind, name, x: p.x, y: p.y, rect });
+  }
+  const link = (a, b, info) => {
+    if (!nodes.has(a) || !nodes.has(b) || a === b) return;
+    if (!adj.has(a)) adj.set(a, []);
+    const list = adj.get(a);
+    if (!list.some((o) => o.to === b)) list.push({ to: b, ...info });
+  };
+  for (const r of roads) {
+    const info = { name: r.tags.name || "", hw: r.tags.highway };
+    for (let i = 0; i + 1 < r.nodes.length; i++) { link(r.nodes[i], r.nodes[i + 1], info); link(r.nodes[i + 1], r.nodes[i], info); }
+  }
+  // 最大の連結成分だけを使う（孤立した道に落ちないように）
+  const comp = new Map(); let best = null, bestSize = 0;
+  for (const id of adj.keys()) {
+    if (comp.has(id)) continue;
+    const stack = [id]; comp.set(id, id); let size = 0;
+    while (stack.length) { const c = stack.pop(); size++; for (const o of adj.get(c) || []) if (!comp.has(o.to)) { comp.set(o.to, id); stack.push(o.to); } }
+    if (size > bestSize) { bestSize = size; best = id; }
+  }
+  if (bestSize < 150) return null;
+  let start = null, sd = Infinity;
+  for (const [id, root] of comp) {
+    if (root !== best) continue;
+    const p = nodes.get(id), dd = Math.hypot(p.x, p.y);
+    if (dd < sd && (adj.get(id) || []).length >= 1) { sd = dd; start = id; }
+  }
+  return { ward, lat0, lon0, nodes, adj, pois, start, unproj };
+}
+
+// ===== ゲーム開始 =====
+function showIntro() {
+  $("modal").innerHTML = `<h2>🚽 限界トイレウォーク 23区</h2>
+    <p>年の瀬の東京。23区のどこかを散歩していたら…<b>急にお腹が</b>。</p>
+    <p>・実在の道を歩いて、コンビニ🏪・デパート🏬・公衆トイレ🚻を目指そう<br>
+    ・基本はまっすぐ歩く。交差点や建物の前で行き先を選ぶ（迷うと自動で直進）<br>
+    ・便意は<b>波</b>でやってくる。波はだんだん強く、間隔も短くなる<br>
+    ・寒さ、段差、そして<b>トイレを前にした気のゆるみ</b>にも注意<br>
+    ・便意が強いほど歩くのが遅くなる。走ると速いが便意が上がる<br>
+    ・周辺の地図は<b>5回だけ</b>見られる</p>
+    <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
+    <p style="text-align:center"><button onclick="startNew()">📍 23区のどこかへ</button></p>
+    <p class="small">1プレイ5分以内。地図データは OpenStreetMap を使用しています。</p>`;
+  $("overlay").classList.remove("hidden");
+}
+
+async function startNew() {
+  $("modal").innerHTML = `<h2>📍 移動中…</h2><p style="text-align:center">23区のどこかに向かっています…<br>（地図データを読み込み中。10秒ほどかかることがあります）</p>`;
+  try {
+    W = await loadWorld();
+    startGame();
+  } catch (e) {
+    $("modal").innerHTML = `<h2>😵 読み込み失敗</h2><p>${e.message}</p><p style="text-align:center"><button onclick="startNew()">もう一度</button></p>`;
+  }
+}
+
+function startGame() {
+  const startClock = new Date(2026, 11, 30, 13 + Math.floor(Math.random() * 3), Math.floor(Math.random() * 60));
+  S = {
+    mode: "walk", b: 38, rt: 0, gt: 0, clock: startClock,
+    wave: { n: 0, next: rand(40, 55), left: 0 },
+    running: false, holding: false, relax: 0,
+    prompt: null, busy: null, mapLeft: MAP_USES, mapOpen: false,
+    dist: 0, path: [], near: new Set(), seen: new Set(), poiState: {},
+    evtTimer: rand(12, 20), inside: null, edge: null, heading: 0, lastPathDist: -99,
+  };
+  const s = W.start;
+  const first = pick(W.adj.get(s));
+  setEdge(s, first.to);
+  if (mapLayer) mapLayer.clearLayers();
+  $("log").innerHTML = "";
+  $("overlay").classList.add("hidden");
+  log(`📍 ${W.ward}のあたり。年末の散歩中…`, "info");
+  log("🌀 ……ん？ お腹が…ギュルッ。これは来た。", "bad");
+  log("トイレを探そう。コンビニか、デパートか、公園か…。", "info");
+  renderChoices();
+}
+
+function restartSame() { startGame(); }
+
+// ===== 便意 =====
+function updateBowel(dt) {
+  const w = S.wave;
+  w.next -= dt;
+  if (w.next <= 0) {
+    w.n++;
+    w.left = (10 + 4 * w.n) * rand(0.8, 1.25);
+    w.next = Math.max(12, 50 - 6 * w.n) * rand(0.8, 1.2);
+    onWave();
+  }
+  if (w.left > 0) {
+    const inc = Math.min(w.left, 7 * dt);
+    w.left -= inc;
+    S.b += inc * (S.holding ? 0.5 : 1);
+  } else {
+    // 波のあとは徐々に下がるが、波を重ねるごとに下がり幅は小さく、底も高くなる
+    const floor = 15 + 7 * w.n, dec = Math.max(0.06, 0.5 - 0.08 * w.n);
+    if (S.b > floor) S.b = Math.max(floor, S.b - dec * dt);
+  }
+  if (S.running && isMoving()) S.b += 0.35 * dt;
+  if (S.relax) S.b += S.relax * dt;
+  S.b = Math.max(0, Math.min(100, S.b));
+}
+
+function onWave() {
+  log(pick(["🌊 ギュルルル…波が来た！", "🌊 ぐおぉ…第" + S.wave.n + "波が来た！", "🌊 お腹の奥がうねる…！"]), "bad");
+  if (S.mode === "walk" && !S.prompt && !S.busy) {
+    setPrompt("🌊 波が来た！ どうする？", [
+      { label: "🧍 立ち止まって耐える（波を弱める）", fn: () => {
+        S.holding = true;
+        setBusy("🧍 内股で立ち止まって耐えている…", S.wave.left / 7 + 0.4, () => { S.holding = false; log("…波が引いていく。"); });
+      } },
+      { label: "🚶 歩き続ける", fn: () => {} },
+    ], 2.5, 1);
+  }
+}
+
+function bump(v, msg) {
+  S.b = Math.max(0, Math.min(100, S.b + v));
+  log(`${msg}（便意${v >= 0 ? "+" : ""}${Math.round(v)}）`, v > 0 ? "bad" : "good");
+}
+
+const isMoving = () => S.mode === "walk" && !S.prompt && !S.busy && !S.mapOpen;
+const speed = () => WALK * (1 - 0.55 * Math.pow(S.b / 100, 1.5)) * (S.running ? 1.8 : 1);
+
+// ===== 移動 =====
+const bearing = (p, q) => (Math.atan2(q.x - p.x, q.y - p.y) * 180) / Math.PI;
+const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+const dir8 = (h) => ["北", "北東", "東", "南東", "南", "南西", "西", "北西"][Math.round(((h + 360) % 360) / 45) % 8];
+
+function setEdge(a, b) {
+  const pa = W.nodes.get(a), pb = W.nodes.get(b);
+  const info = W.adj.get(a).find((o) => o.to === b) || {};
+  S.edge = { a, b, len: Math.max(0.5, Math.hypot(pb.x - pa.x, pb.y - pa.y)), t: 0, name: info.name, hw: info.hw };
+  S.heading = bearing(pa, pb);
+  S.pos = { ...pa };
+}
+
+function walk(dt) {
+  let step = speed() * K * dt;
+  const e = S.edge;
+  e.t += step;
+  S.dist += step;
+  if (e.t >= e.len) {
+    S.pos = { ...W.nodes.get(e.b) };
+    arriveNode(e.b, e.a);
+  } else {
+    const pa = W.nodes.get(e.a), pb = W.nodes.get(e.b), r = e.t / e.len;
+    S.pos = { x: pa.x + (pb.x - pa.x) * r, y: pa.y + (pb.y - pa.y) * r };
+  }
+  if (S.dist - S.lastPathDist > 8) { S.path.push(W.unproj(S.pos)); S.lastPathDist = S.dist; }
+  checkPois();
+  S.evtTimer -= dt;
+  if (S.evtTimer <= 0 && S.mode === "walk" && !S.prompt && !S.busy) { S.evtTimer = rand(14, 24); streetEvent(); }
+}
+
+function arriveNode(n, from) {
+  const opts = (W.adj.get(n) || []).filter((o) => o.to !== from);
+  if (opts.length === 0) { log("🧱 行き止まりだ…引き返す。"); setEdge(n, from); return; }
+  if (opts.length === 1) { setEdge(n, opts[0].to); return; }
+  const p = W.nodes.get(n);
+  const list = opts.map((o) => ({ o, d: angDiff(bearing(p, W.nodes.get(o.to)), S.heading) })).sort((a, b) => a.d - b.d);
+  const straight = list.reduce((m, x) => (Math.abs(x.d) < 25 && (!m || Math.abs(x.d) < Math.abs(m.d)) ? x : m), null);
+  const choices = list.map((x) => {
+    const a = Math.abs(x.d), side = x.d > 0 ? "右" : "左";
+    let label = a < 25 ? "⬆️ 直進" : a < 70 ? (x.d > 0 ? "↗️ 斜め右" : "↖️ 斜め左") : a < 135 ? (x.d > 0 ? "➡️ 右" : "⬅️ 左") : (x.d > 0 ? "↘️ 右後ろ" : "↙️ 左後ろ");
+    if (x.o.name) label += `（${x.o.name}）`;
+    return { label, fn: () => setEdge(n, x.o.to), x };
+  });
+  choices.push({ label: "↩️ 引き返す", fn: () => setEdge(n, from) });
+  const def = straight ? choices.findIndex((c) => c.x === straight) : null;
+  const ask = () => setPrompt("🚦 交差点だ。どっちへ行く？", choices, straight ? 3 : null, def);
+  const big = [...opts.map((o) => o.hw), S.edge.hw].some((h) => MAJOR.test(h || ""));
+  if (big && Math.random() < 0.35) {
+    log("🚥 赤信号…！ 待つしかない。", "bad");
+    setBusy("🚥 信号待ち…（足踏みして気をまぎらわす）", rand(3, 7), ask);
+  } else ask();
+}
+
+function poiDist(p) {
+  if (p.rect) {
+    const dx = Math.max(p.rect.x1 - S.pos.x, 0, S.pos.x - p.rect.x2), dy = Math.max(p.rect.y1 - S.pos.y, 0, S.pos.y - p.rect.y2);
+    return Math.hypot(dx, dy);
+  }
+  return Math.hypot(p.x - S.pos.x, p.y - S.pos.y);
+}
+
+function checkPois() {
+  W.pois.forEach((p, i) => {
+    const d = poiDist(p);
+    if (d > 45) S.near.delete(i);
+    if (!S.seen.has(i) && d < 130) {
+      const a = angDiff(bearing(S.pos, p), S.heading);
+      if (Math.abs(a) < 40) { S.seen.add(i); log(`👀 前方に${KIND[p.kind].emoji} ${p.name}が見えてきた（約${Math.round(d / 10) * 10}m）`, "info"); }
+    }
+    if (d <= ENTER_DIST && !S.near.has(i) && !S.prompt && !S.busy) {
+      S.near.add(i); S.seen.add(i);
+      const side = angDiff(bearing(S.pos, p), S.heading) > 0 ? "右手" : "左手";
+      setPrompt(`${KIND[p.kind].emoji} ${side}に「${p.name}」がある！`, [
+        { label: "🚪 入る", fn: () => enter(i) },
+        { label: "🚶 通り過ぎる", fn: () => {} },
+      ], 3, 1);
+    }
+  });
+}
+
+// ===== 道ばたのできごと =====
+function streetEvent() {
+  const evs = [
+    [3, () => bump(rand(4, 8), "🌬️ ビル風が吹き抜けた！ お腹が冷える…")],
+    [2, () => bump(rand(5, 9), "⚠️ 段差でつまずいた！ 衝撃が下腹部に…")],
+    [2, () => log("🐕 犬の散歩とすれ違った。かわいい。今はそれどころじゃない。")],
+    [1, () => bump(-5, "🍠「い〜しや〜きいも〜」の声で気がまぎれた")],
+    [1, () => bump(rand(6, 10), "🤧 くしゃみが出そうに…！ 全力でふんばった")],
+    [S.b > 40 ? 3 : 0, gasPrompt],
+    [1, neighborPrompt],
+  ];
+  let r = Math.random() * evs.reduce((s, e) => s + e[0], 0);
+  for (const [w, f] of evs) { if ((r -= w) < 0) { f(); return; } }
+}
+
+function gasPrompt() {
+  setPrompt("🌬️ ガスが溜まっている…。ガス抜きを試みる？", [
+    { label: "😤 試みる（賭け）", fn: () => {
+      const r = Math.random();
+      if (r < 0.55) bump(-10, "💨 ぷすっ…。少し楽になった");
+      else if (r < 0.85) log("…出なかった。");
+      else bump(18, "😱 危なかった！！ 実が出かけた…");
+    } },
+    { label: "🙅 やめておく", fn: () => {} },
+  ], 3, 1);
+}
+
+function neighborPrompt() {
+  setPrompt("👵「あら、こんにちは〜。年末は忙しいわねぇ」", [
+    { label: "🙇「すみません、急いでて…」", fn: () => setBusy("🙇 会釈して離れる…", 1, () => {}) },
+    { label: "💬 少し話す（気がまぎれる）", fn: () => setBusy("💬 世間話…「お餅は何個食べる派？」", 5, () => bump(-7, "😌 話していたら少し気がまぎれた")) },
+  ], 3, 0);
+}
+
+// ===== 建物 =====
+function makeState(p) {
+  if (p.kind === "konbini") return { noToilet: Math.random() < 0.25 };
+  if (p.kind === "park") return { broken: Math.random() < 0.15 };
+  const top = 4 + Math.floor(Math.random() * 5);
+  const floors = [-1, ...Array.from({ length: top }, (_, i) => i + 1)];
+  const toilets = shuffle(floors.filter((f) => f !== 1)).slice(0, 2 + Math.floor(Math.random() * 2)).sort((a, b) => a - b);
+  return { floors, toilets };
+}
+const fl = (f) => (f < 0 ? `B${-f}` : `${f}F`);
+
+function enter(i) {
+  const p = W.pois[i];
+  const st = (S.poiState[i] ||= makeState(p));
+  S.mode = "inside"; S.running = false;
+  S.inside = { i, p, st, floor: 1 };
+  log(`${KIND[p.kind].emoji} ${p.name}に入った。`, "info");
+  if (p.kind === "konbini") { bump(rand(3, 6), "😮‍💨 店内の暖房でホッとして、気がゆるむ…"); konbiniScene(); }
+  else if (p.kind === "depart") { bump(-3, "🏬 暖房の効いた館内。少し落ち着く"); departScene(); }
+  else parkScene();
+}
+
+function leave() {
+  const p = S.inside.p;
+  S.inside = null; S.mode = "walk"; S.relax = 0;
+  if (p.kind !== "park") bump(rand(4, 8), "🥶 外に出たら寒い！ お腹が冷えた…");
+  else log("トイレをあとにした。");
+  renderChoices();
+}
+
+function konbiniScene() {
+  if (S.inside.st.noToilet) {
+    setPrompt("🚫「申し訳ありません、トイレの貸し出しは中止しております」", [{ label: "🚪 店を出る", fn: leave }]);
+    return;
+  }
+  toiletDoor(0.45, "single", leave);
+}
+
+function parkScene() {
+  if (S.inside.st.broken) {
+    setPrompt("🚧「故障中のため使用できません」の貼り紙が…", [{ label: "🚶 立ち去る", fn: leave }]);
+    return;
+  }
+  toiletDoor(0.3, "single", leave);
+}
+
+function departScene() {
+  const { st, floor } = S.inside;
+  const guide = st.toilets.map(fl).join("・");
+  const ch = [];
+  if (st.toilets.includes(floor)) ch.push({ label: "🚻 この階のトイレへ急ぐ", fn: () => setBusy("🚻 売り場を抜けてトイレへ…", rand(2, 4), () => {
+    const r = Math.random();
+    if (r < 0.1) { setPrompt("🧹「ただいま清掃中です」…！", [{ label: "↩️ 戻る", fn: departScene }]); return; }
+    toiletDoor(0.35, "queue", departScene);
+  }) });
+  ch.push({ label: "🛗 エレベーター", fn: () => chooseFloor("elev") });
+  ch.push({ label: "↕️ エスカレーター", fn: () => chooseFloor("esc") });
+  ch.push({ label: floor === 1 ? "🚪 店を出る" : "🚪 1Fに戻って店を出る", fn: () => {
+    if (floor === 1) leave();
+    else setBusy("↕️ エスカレーターで1Fへ…", Math.abs(floor - 1) * 2.5, leave);
+  } });
+  setPrompt(`🏬 ${S.inside.p.name} ${fl(floor)}（フロアガイド：トイレは ${guide}）`, ch);
+}
+
+function chooseFloor(how) {
+  const { st, floor } = S.inside;
+  const ch = st.floors.filter((f) => f !== floor).map((f) => ({
+    label: `${fl(f)}${st.toilets.includes(f) ? " 🚻" : ""}`,
+    fn: () => travel(how, f),
+  }));
+  ch.push({ label: "↩️ やめる", fn: departScene });
+  setPrompt(how === "elev" ? "🛗 何階へ？" : "↕️ 何階へ？（1階ずつ乗り継ぐ）", ch);
+}
+
+function travel(how, f) {
+  const n = Math.abs(f - S.inside.floor) - (S.inside.floor * f < 0 ? 1 : 0);
+  const done = () => { S.inside.floor = f; log(`${fl(f)}に着いた。`); departScene(); };
+  if (how === "elev") {
+    setBusy("🛗 ボタンを押した…なかなか来ない…", rand(2, 11), () => {
+      if (Math.random() < 0.5) bump(rand(3, 6), "🛗 満員のエレベーター。密室で気がゆるみかける…");
+      setBusy(`🛗 ${fl(f)}へ移動中…`, 1 + n * 0.7, done);
+    });
+  } else setBusy(`↕️ エスカレーターで${fl(f)}へ…（歩いて上ると危ない）`, n * 2.5, done);
+}
+
+// 個室の前。kind: single（1つだけ）/ queue（行列）
+function toiletDoor(pOcc, kind, back) {
+  if (Math.random() < pOcc) {
+    const text = kind === "queue" ? `🚻 満室！ ${1 + Math.floor(Math.random() * 3)}人並んでいる…` : "🚪 使用中…！ 中から物音がする";
+    setPrompt(text, [
+      { label: kind === "queue" ? "🧍 並んで待つ" : "✊ ノックして待つ", fn: () => setBusy(kind === "queue" ? "🧍 列に並んでいる…（前の人、早く…）" : "✊ コンコン…「入ってまーす」", rand(5, 15), toiletFree) },
+      { label: kind === "queue" ? "↩️ 別の階を探す" : "🚶 あきらめる", fn: back },
+    ]);
+  } else toiletFree();
+}
+
+function toiletFree() {
+  S.relax = 2.5;
+  log("✨ 空いた！ トイレを見た瞬間、一気に来た…！", "bad");
+  setPrompt("🚽 個室が空いている！（入るまで便意が急上昇中…）", [
+    { label: "🚽 入る！", fn: () => {
+      S.relax = 4;
+      setBusy("🩲 ベルトを外して…ボタンが…！", rand(1, 1.6), success);
+    } },
+  ], null, null, "ギリギリまで我慢してから入るほど高得点。ただしベルトを外す間にも便意は上がる…。");
+}
+
+// ===== 終了 =====
+function rank(b) {
+  if (b >= 97) return "🏆 神の括約筋";
+  if (b >= 90) return "🥇 ギリギリの美学";
+  if (b >= 80) return "🥈 なかなかの我慢強さ";
+  if (b >= 65) return "🥉 ふつうの大人";
+  if (b >= 50) return "🙂 まだ余裕あったよね";
+  return "🐣 早すぎる決断";
+}
+
+function success() {
+  S.relax = 0;
+  const noPaper = S.inside?.p.kind === "park" && Math.random() < 0.15;
+  const b = S.b;
+  const score = Math.round(Math.pow(b / 100, 3) * 1000 * (noPaper ? 0.7 : 1));
+  finish(`<h2>🚽 間に合った…！</h2>
+    <p>${S.inside.p.name}で無事に用を足した。<br>${noPaper ? "🧻 …と思ったら紙がない！ ポケットティッシュで何とかした。（スコア×0.7）<br>" : ""}この開放感、今年いちばんかもしれない。</p>
+    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）</p>`);
+}
+
+function gameOver() {
+  const where = S.inside ? `${S.inside.p.name}の中` : `${S.edge.name || "名もない路地"}の路上`;
+  finish(`<h2>💥 …………。</h2>
+    <p>${where}で、限界を迎えた。<br>年の瀬の東京に、静かな悲劇がひとつ。</p>
+    <p>スコア <b>0</b>（😇 おもらし）</p>`);
+}
+
+function finish(html) {
+  S.mode = "end"; S.prompt = null; S.busy = null;
+  closeMap(true);
+  const mins = Math.floor((S.gt) / 60), secs = Math.floor(S.gt % 60);
+  $("modal").innerHTML = html +
+    `<p class="small">📍 ${W.ward}／歩いた距離 ${Math.round(S.dist)}m／経過 ${mins}分${secs}秒（ゲーム内）／地図 ${MAP_USES - S.mapLeft}回使用</p>
+    <div id="endMap"></div>
+    <p style="text-align:center"><button onclick="restartSame()">🔁 同じ場所でもう一回</button> <button onclick="startNew()">📍 別の場所へ</button></p>`;
+  $("overlay").classList.remove("hidden");
+  renderChoices();
+  try {
+    if (endMap) endMap.remove();
+    endMap = L.map("endMap", { attributionControl: true });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(endMap);
+    const path = S.path.length ? S.path : [W.unproj(S.pos)];
+    const line = L.polyline(path, { color: "#d0504a", weight: 5 }).addTo(endMap);
+    L.marker(path[0], { icon: emoIcon("🚩") }).addTo(endMap);
+    L.marker(W.unproj(S.pos), { icon: emoIcon(S.b >= 100 ? "💥" : "🚽", true), zIndexOffset: 1000 }).addTo(endMap);
+    endMap.fitBounds(line.getBounds().pad(0.3), { maxZoom: 17 });
+  } catch {}
+}
+
+// ===== 地図 =====
+function emoIcon(e, me = false) {
+  const s = me ? 42 : 30;
+  return L.divIcon({ className: "emo" + (me ? " me" : ""), html: e, iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+}
+
+function openMap() {
+  if (!S || S.mode !== "walk" || S.mapLeft <= 0 || S.mapOpen || S.busy) return;
+  S.mapLeft--; S.mapOpen = true;
+  $("mapWrap").classList.remove("hidden");
+  if (!gameMap) {
+    gameMap = L.map("map");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(gameMap);
+    mapLayer = L.layerGroup().addTo(gameMap);
+  }
+  mapLayer.clearLayers();
+  W.pois.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon(KIND[p.kind].emoji) }).bindTooltip(p.name).addTo(mapLayer));
+  if (S.path.length > 1) L.polyline(S.path, { color: "#d0504a", weight: 4 }).addTo(mapLayer);
+  L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000 }).bindTooltip("いまここ", { permanent: true, direction: "top", offset: [0, -20] }).addTo(mapLayer);
+  setTimeout(() => { gameMap.invalidateSize(); gameMap.setView(W.unproj(S.pos), 17); }, 50);
+  log(`📱 地図を確認した（残り${S.mapLeft}回）`, "info");
+}
+
+function closeMap(silent) {
+  $("mapWrap").classList.add("hidden");
+  if (S) S.mapOpen = false;
+}
+
+function toggleRun() {
+  if (!S || S.mode !== "walk") return;
+  S.running = !S.running;
+  log(S.running ? "🏃 走り出した！（速いけど、揺れる…）" : "🚶 歩きに戻した。");
+}
+
+// ===== UI =====
+function log(msg, cls = "") {
+  const p = document.createElement("p");
+  p.textContent = msg; if (cls) p.className = cls;
+  $("log").prepend(p);
+  while ($("log").children.length > 40) $("log").lastChild.remove();
+}
+
+function setPrompt(text, choices, countdown = null, def = null, note = "") {
+  S.prompt = { text, choices, countdown, total: countdown, def, note };
+  renderChoices();
+}
+
+function setBusy(label, secs, then) {
+  S.prompt = null;
+  S.busy = { label, left: secs, total: secs, then };
+  renderChoices();
+}
+
+function choose(i) {
+  const p = S.prompt; if (!p) return;
+  S.prompt = null;
+  p.choices[i].fn();
+  renderChoices();
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function renderChoices() {
+  const p = S?.prompt;
+  $("promptText").innerHTML = p ? esc(p.text) + (p.note ? `<div class="small">${esc(p.note)}</div>` : "") : "";
+  $("choices").innerHTML = p ? p.choices.map((c, i) =>
+    `<button class="${i === p.def ? "def" : ""} ${/入る！/.test(c.label) ? "good" : ""}" onclick="choose(${i})">${esc(c.label)}${i === p.def && p.countdown != null ? ` <span id="cd"></span>` : ""}</button>`).join("") : "";
+  $("busy").classList.toggle("hidden", !S?.busy);
+  if (S?.busy) $("busyLabel").textContent = S.busy.label;
+}
+
+function renderHud() {
+  if (!S) return;
+  const b = S.b;
+  $("bowelBar").style.width = b + "%";
+  $("bowelBar").style.background = b < 40 ? "#6cbf6c" : b < 65 ? "#e0c040" : b < 85 ? "#e08a30" : "#d03030";
+  $("bowelText").textContent = `便意 ${b.toFixed(1)}%${S.wave.left > 0 ? " 🌊" : ""}`;
+  $("face").textContent = b < 30 ? "🙂" : b < 50 ? "😐" : b < 65 ? "😣" : b < 80 ? "😖" : b < 92 ? "😫" : "🫨";
+  $("face").classList.toggle("shake", b >= 80 || S.wave.left > 0);
+  const c = new Date(S.clock.getTime() + S.gt * 1000);
+  $("clock").textContent = `12/30 ${String(c.getHours()).padStart(2, "0")}:${String(c.getMinutes()).padStart(2, "0")}`;
+  $("speed").textContent = `${S.running ? "🏃" : "🚶"} 時速${(speed() * 3.6).toFixed(1)}km`;
+  $("dist").textContent = `👣 ${Math.round(S.dist)}m`;
+  $("area").textContent = `📍 ${W.ward}`;
+  $("mapBtn").textContent = `🗺️ 地図を見る（${S.mapLeft}）`;
+  $("mapBtn").disabled = S.mode !== "walk" || S.mapLeft <= 0;
+  $("runBtn").disabled = S.mode !== "walk";
+  $("runBtn").classList.toggle("on", S.running);
+  $("runBtn").textContent = S.running ? "🚶 歩く" : "🏃 走る";
+  if (S.mode === "walk") {
+    $("where").textContent = `${S.edge.name || "名もない路地"}を${dir8(S.heading)}へ${isMoving() ? "歩いている" : "（立ち止まっている）"}`;
+    $("ahead").textContent = `次の分かれ道まで 約${Math.max(0, Math.round((S.edge.len - S.edge.t) / 5) * 5)}m`;
+  } else if (S.mode === "inside") {
+    $("where").textContent = `${KIND[S.inside.p.kind].emoji} ${S.inside.p.name}${S.inside.p.kind === "depart" ? " " + fl(S.inside.floor) : ""}`;
+    $("ahead").textContent = "建物の中";
+  }
+  if (S.busy) $("busyBar").style.width = (100 * (1 - S.busy.left / S.busy.total)) + "%";
+  const cd = $("cd");
+  if (cd && S.prompt?.countdown != null) cd.textContent = `(${Math.ceil(S.prompt.countdown)})`;
+}
+
+// ===== ループ =====
+let last = performance.now();
+function tick() {
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - last) / 1000);
+  last = now;
+  if (!S || S.mode === "end") return;
+  S.rt += dt; S.gt += dt * K;
+  updateBowel(dt);
+  if (S.busy) {
+    S.busy.left -= dt;
+    if (S.busy.left <= 0) { const f = S.busy.then; S.busy = null; renderChoices(); f(); }
+  } else if (S.prompt) {
+    if (S.prompt.countdown != null) {
+      S.prompt.countdown -= dt;
+      if (S.prompt.countdown <= 0) choose(S.prompt.def);
+    }
+  } else if (isMoving()) walk(dt);
+  if (S.b >= 100) { gameOver(); return; }
+  renderHud();
+}
+setInterval(tick, 100);
+showIntro();
+</script>
+</body>
+</html>
