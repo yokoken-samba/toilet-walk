@@ -57,7 +57,9 @@
   .small { font-size: .8rem; color: #777; }
   .wards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 8px 0; }
   #modal .wards button { margin: 0; padding: 8px 2px; font-size: .85rem; background: #5f7fa8; position: relative; }
-  #modal .wards button.cleared::after { content: "🚽"; margin-left: 4px; font-size: .8rem; }
+  #modal .wards button.cleared::after { content: attr(data-mark); margin-left: 4px; font-size: .8rem; }
+  ol.best { list-style: none; padding: 0; margin: 4px 0 8px; }
+  ol.best li { padding: 2px 0; }
   #modal button.rnd { background: #d07a2a; font-size: 1.1rem; padding: 12px 20px; }
   #modal button.sub { background: #888; }
   .achList { display: grid; gap: 6px; }
@@ -164,14 +166,38 @@ const ACH = [
 ];
 const ACH_KEY = "toiletwalk.ach.v1";
 function loadAch() {
-  try { const v = JSON.parse(localStorage.getItem(ACH_KEY)); if (v && v.got) return { got: v.got, wards: v.wards || [] }; } catch {}
-  return { got: {}, wards: [] };
+  try { const v = JSON.parse(localStorage.getItem(ACH_KEY)); if (v && v.got) return { got: v.got, wards: v.wards || [], noguso: v.noguso || [] }; } catch {}
+  return { got: {}, wards: [], noguso: [] };
 }
 function saveAch(a) { try { localStorage.setItem(ACH_KEY, JSON.stringify(a)); } catch {} }
+
+// 最高スコア（上位3件）
+const BEST_KEY = "toiletwalk.best.v1";
+function loadBest() {
+  try { const v = JSON.parse(localStorage.getItem(BEST_KEY)); if (Array.isArray(v)) return v; } catch {}
+  return [];
+}
+// 上位3件に入れば順位（1〜3）を返す
+function recordScore(score, ward, icon) {
+  if (score <= 0) return 0;
+  const entry = { score, ward, icon, at: Date.now() };
+  const list = [...loadBest(), entry].sort((x, y) => y.score - x.score || x.at - y.at).slice(0, 3);
+  try { localStorage.setItem(BEST_KEY, JSON.stringify(list)); } catch {}
+  return list.indexOf(entry) + 1;
+}
+const MEDAL = ["🥇", "🥈", "🥉"];
+const bestNote = (rk) => rk ? `<p style="text-align:center"><b>${MEDAL[rk - 1]} 自己ベスト${rk}位にランクイン！</b></p>` : "";
+function bestHtml() {
+  const list = loadBest();
+  if (!list.length) return "";
+  return `<p style="margin-bottom:0"><b>🏅 最高スコア</b></p><ol class="best">${list.map((x, i) =>
+    `<li>${MEDAL[i]} <b>${x.score}</b>点　${x.icon || ""} ${esc(x.ward)}<span class="small">（${new Date(x.at).toLocaleDateString("ja-JP")}）</span></li>`).join("")}</ol>`;
+}
 // 条件を満たしたIDを渡し、今回はじめて解除したものを返す
-function unlockAch(ids, clearedWard) {
+function unlockAch(ids, clearedWard, nogusoWard = null) {
   const a = loadAch();
   if (clearedWard && !a.wards.includes(clearedWard)) a.wards.push(clearedWard);
+  if (nogusoWard && !a.noguso.includes(nogusoWard)) a.noguso.push(nogusoWard);
   if (a.wards.length >= 5) ids.push("w_5");
   if (a.wards.length >= 23) ids.push("w_23");
   const fresh = [...new Set(ids)].filter((id) => !a.got[id]);
@@ -294,14 +320,17 @@ function buildWorld(data, ward, lat0, lon0) {
 
 // ===== ゲーム開始 =====
 function showIntro() {
+  const a = loadAch();
+  const mark = (w) => (a.wards.includes(w) ? "🚽" : "") + (a.noguso.includes(w) ? "🌳" : "");
   $("modal").innerHTML = `<h2>🚽 限界トイレウォーク 23区</h2>
     <p>年の瀬の東京。23区のどこかを散歩していたら…<b>急にお腹が</b>。</p>
     <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。</p>
+    ${bestHtml()}
     <p style="text-align:center"><button class="rnd" onclick="startNew()">🎲 23区のどこかへ（ランダム）</button></p>
     <p style="margin-bottom:0"><b>📍 区を選んでスタート</b></p>
-    <div class="wards">${WARDS.map(([w]) => `<button class="${loadAch().wards.includes(w) ? "cleared" : ""}" onclick="startNew('${w}')">${w}</button>`).join("")}</div>
-    <p style="text-align:center"><button class="sub" onclick="showHelp()">❓ ヘルプ</button> <button class="sub" onclick="showAchievements()">🏆 実績（${ACH.filter((x) => loadAch().got[x.id]).length} / ${ACH.length}）</button></p>
-    <p class="small">🚽は間に合ったことのある区。地図データは OpenStreetMap を使用しています。</p>`;
+    <div class="wards">${WARDS.map(([w]) => `<button class="${mark(w) ? "cleared" : ""}" data-mark="${mark(w)}" onclick="startNew('${w}')">${w}</button>`).join("")}</div>
+    <p style="text-align:center"><button class="sub" onclick="showHelp()">❓ ヘルプ</button> <button class="sub" onclick="showAchievements()">🏆 実績（${ACH.filter((x) => a.got[x.id]).length} / ${ACH.length}）</button></p>
+    <p class="small">🚽は間に合ったことのある区${a.noguso.length ? "、🌳は野に還ったことのある区" : ""}。地図データは OpenStreetMap を使用しています。</p>`;
   $("overlay").classList.remove("hidden");
 }
 
@@ -672,7 +701,7 @@ function success() {
   if (S.dist >= 1000) ids.push("m_1km");
   finish(`<h2>🚽 間に合った…！</h2>
     <p>${esc(p.name)}${p.kind === "depart" ? " " + fl(floor) : ""}で無事に用を足した。<br>${noPaper ? "🧻 …と思ったら紙がない！ ポケットティッシュで何とかした。（スコア×0.7）<br>" : ""}この開放感、今年いちばんかもしれない。</p>
-    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）${bonusNote()}</p>`, unlockAch(ids, W.ward));
+    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）${bonusNote()}</p>${bestNote(recordScore(score, W.ward, KIND[p.kind].emoji))}`, unlockAch(ids, W.ward));
 }
 
 // ===== 限界：野糞という最後の選択（屋外・屋内どちらでも） =====
@@ -764,9 +793,10 @@ function caught() {
 
 function noguso() {
   S.endIcon = "🌳";
+  const score = 1100 + overBonus();
   finish(`<h2>🌌 史上最高の快感</h2>
     <p>${crisisPlace().spot}で、誰にも見られることなく、すべてを解き放った。<br>冬の澄んだ空気。遠くの除夜の鐘の練習。<br>人生でいちばんの開放感だった。（人としては何かを失った）</p>
-    <p>到着時の便意 <b>100%</b><br>スコア <b>${1100 + overBonus()}</b>（1000 + 快感ボーナス 100${S.overcame ? " + 限界突破ボーナス " + overBonus() : ""}）</p>`, unlockAch(["x_noguso"], null));
+    <p>到着時の便意 <b>100%</b><br>スコア <b>${score}</b>（1000 + 快感ボーナス 100${S.overcame ? " + 限界突破ボーナス " + overBonus() : ""}）</p>${bestNote(recordScore(score, W.ward, "🌳"))}`, unlockAch(["x_noguso"], null, W.ward));
 }
 
 function gameOver() {
