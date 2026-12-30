@@ -62,6 +62,8 @@
   .ach.got { background: #fff4d0; opacity: 1; }
   .ach .ae { font-size: 1.6rem; }
   .newAch { background: #fff4d0; border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
+  #mini { height: 190px; border-radius: 12px; margin-bottom: 8px; z-index: 0; }
+  #mini .leaflet-control-attribution { font-size: 9px; }
 </style>
 </head>
 <body>
@@ -70,11 +72,12 @@
   <div class="meter"><div id="bowelBar"></div><span id="bowelText">便意 0%</span></div>
   <div id="stats"><span id="speed"></span><span id="dist"></span><span id="area"></span></div>
   <div id="scene"><div id="face">🙂</div><div><div id="where"></div><div id="ahead"></div></div></div>
+  <div id="mini"></div>
   <div id="busy" class="hidden"><div id="busyLabel"></div><div class="pbar"><div id="busyBar"></div></div></div>
   <div id="promptText"></div>
   <div id="choices"></div>
   <div id="tools">
-    <button id="mapBtn" onclick="openMap()">🗺️ 地図を見る（5）</button>
+    <button id="mapBtn" onclick="openMap()">🗺️ 広い地図を見る（便意+5%）</button>
   </div>
   <div id="log"></div>
   <p class="small">地図データ © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap contributors</a></p>
@@ -93,7 +96,6 @@ const K = 12;             // ゲーム内の秒 / 現実の1秒（便意2倍速�
 const WALK = 1.4;         // 成人男性の歩行速度 m/s（時速約5km）
 const RADIUS = 1000;      // 読み込む範囲（m）
 const ENTER_DIST = 28;    // 建物に入れる距離（m）
-const MAP_USES = 5;
 const BOWEL_SPEED = 2;    // 便意の波（周期・上昇・下降）の進む速さ
 const RECOVER = 0.8;      // 波のあとに便意が収まる速さの倍率
 const ENDPOINTS = [
@@ -153,6 +155,7 @@ const ACH = [
   { id: "f_inside", e: "🏢", t: "館内放送で呼ばれそう", d: "建物の中で決壊", secret: true },
   { id: "f_caught", e: "🚓", t: "年の瀬の取り調べ", d: "野糞が見つかって通報される", secret: true },
   { id: "x_noguso", e: "🌌", t: "史上最高の快感", d: "誰にも見られずに野糞を成し遂げる", secret: true },
+  { id: "x_over", e: "🌅", t: "限界の向こう側", d: "100%から限界を超えて生還する", secret: true },
   { id: "w_5", e: "🗾", t: "5区の旅人", d: "5つの区で間に合う" },
   { id: "w_23", e: "👑", t: "23区トイレ制覇", d: "23区すべてで間に合う" },
 ];
@@ -290,18 +293,25 @@ function buildWorld(data, ward, lat0, lon0) {
 function showIntro() {
   $("modal").innerHTML = `<h2>🚽 限界トイレウォーク 23区</h2>
     <p>年の瀬の東京。23区のどこかを散歩していたら…<b>急にお腹が</b>。</p>
+    <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。</p>
+    <p style="text-align:center"><button class="rnd" onclick="startNew()">🎲 23区のどこかへ（ランダム）</button></p>
+    <p style="margin-bottom:0"><b>📍 区を選んでスタート</b></p>
+    <div class="wards">${WARDS.map(([w]) => `<button class="${loadAch().wards.includes(w) ? "cleared" : ""}" onclick="startNew('${w}')">${w}</button>`).join("")}</div>
+    <p style="text-align:center"><button class="sub" onclick="showHelp()">❓ ヘルプ</button> <button class="sub" onclick="showAchievements()">🏆 実績（${ACH.filter((x) => loadAch().got[x.id]).length} / ${ACH.length}）</button></p>
+    <p class="small">🚽は間に合ったことのある区。地図データは OpenStreetMap を使用しています。</p>`;
+  $("overlay").classList.remove("hidden");
+}
+
+function showHelp() {
+  $("modal").innerHTML = `<h2>❓ 遊び方</h2>
     <p>・実在の道を歩いて、コンビニ🏪・デパート🏬・公衆トイレ🚻を目指そう<br>
     ・基本はまっすぐ歩く。交差点や建物の前で行き先を選ぶ（迷うと自動で直進）<br>
     ・便意は<b>波</b>でやってくる。波はだんだん強く、間隔も短くなる<br>
     ・寒さ、段差、そして<b>トイレを前にした気のゆるみ</b>にも注意<br>
     ・便意が強いほど歩くのが遅くなる<br>
-    ・周辺の地図は<b>5回だけ</b>見られる</p>
-    <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。外で100%になったら…最後の手段も。ただし見つかれば0点。</p>
-    <p style="text-align:center"><button class="rnd" onclick="startNew()">🎲 23区のどこかへ（ランダム）</button></p>
-    <p style="margin-bottom:0"><b>📍 区を選んでスタート</b></p>
-    <div class="wards">${WARDS.map(([w]) => `<button class="${loadAch().wards.includes(w) ? "cleared" : ""}" onclick="startNew('${w}')">${w}</button>`).join("")}</div>
-    <p style="text-align:center"><button class="sub" onclick="showAchievements()">🏆 実績（${ACH.filter((x) => loadAch().got[x.id]).length} / ${ACH.length}）</button></p>
-    <p class="small">1プレイ5分以内。🚽は間に合ったことのある区。地図データは OpenStreetMap を使用しています。</p>`;
+    ・画面には周囲100mほどの地図が出ている。広い地図は何度でも見られるが、<b>見るたびに便意+5%</b></p>
+    <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
+    <p style="text-align:center"><button onclick="showIntro()">↩️ 戻る</button></p>`;
   $("overlay").classList.remove("hidden");
 }
 
@@ -323,7 +333,7 @@ function startGame() {
     mode: "walk", b: 38, rt: 0, gt: 0, clock: startClock,
     wave: { n: 0, next: rand(40, 55), left: 0 },
     holding: false, relax: 0,
-    prompt: null, busy: null, mapLeft: MAP_USES, mapOpen: false,
+    prompt: null, busy: null, mapUsed: 0, mapOpen: false,
     dist: 0, path: [], near: new Set(), seen: new Set(), poiState: {},
     evtTimer: rand(12, 20), inside: null, edge: null, heading: 0, lastPathDist: -99,
   };
@@ -337,6 +347,7 @@ function startGame() {
   log("🌀 ……ん？ お腹が…ギュルッ。これは来た。", "bad");
   log("トイレを探そう。コンビニか、デパートか、公園か…。", "info");
   renderChoices();
+  initMini();
   askStartDir();
   openMap(true);
 }
@@ -653,7 +664,7 @@ function success() {
   if (b >= 97) ids.push("s_god");
   if (b >= 90) ids.push("s_90");
   if (b < 50) ids.push("s_early");
-  if (S.mapLeft === MAP_USES) ids.push("m_nomap");
+  if (S.mapUsed === 0) ids.push("m_nomap");
   if (S.dist >= 1000) ids.push("m_1km");
   finish(`<h2>🚽 間に合った…！</h2>
     <p>${esc(p.name)}${p.kind === "depart" ? " " + fl(floor) : ""}で無事に用を足した。<br>${noPaper ? "🧻 …と思ったら紙がない！ ポケットティッシュで何とかした。（スコア×0.7）<br>" : ""}この開放感、今年いちばんかもしれない。</p>
@@ -683,7 +694,9 @@ function crisisPlace() {
 }
 
 function crisis() {
+  if (S.crisis) return;
   S.crisisFront = S.relax > 0;
+  S.preCrisis = { prompt: S.prompt, busy: S.busy };
   S.b = 100; S.crisis = true; S.busy = null; S.relax = 0;
   closeMap(true);
   const { major, kobanD, kind } = crisisRisk();
@@ -703,8 +716,27 @@ function crisis() {
         if (Math.random() < risk) caught(); else noguso();
       });
     } },
+    { label: "💪 限界を超える", fn: () => {
+      setBusy("💪 歯を食いしばり、全身の筋肉を総動員する…！", 2.5, () => {
+        if (Math.random() < 0.1) overcome(); else { log("💥 …超えられなかった。", "bad"); gameOver(); }
+      });
+    } },
     { label: "😇 …あきらめる", fn: gameOver },
   ], null, null, signs.join("／") + "。大通りや交番の近く、店の中は見つかりやすい。");
+}
+
+function overcome() {
+  S.crisis = false; S.crisisFront = false;
+  S.b = 50; S.wave.left = 0;
+  S.overcame = (S.overcame || 0) + 1;
+  log("🌅 ……波が、引いていく。限界の向こう側に到達した！（便意50%）", "good");
+  const fresh = unlockAch(["x_over"], null);
+  fresh.forEach((x) => log(`🏆 実績解除！ ${x.e} ${x.t}`, "info"));
+  const pre = S.preCrisis || {};
+  S.preCrisis = null;
+  S.busy = pre.busy || null;
+  S.prompt = S.busy ? null : pre.prompt || null;
+  renderChoices();
 }
 
 function caught() {
@@ -742,7 +774,7 @@ function finish(html, fresh = []) {
   const a = loadAch(), got = ACH.filter((x) => a.got[x.id]).length;
   $("modal").innerHTML = html +
     fresh.map((x) => `<div class="newAch">🏆 実績解除！ ${x.e} <b>${x.t}</b><div class="small">${x.d}</div></div>`).join("") +
-    `<p class="small">📍 ${W.ward}／歩いた距離 ${Math.round(S.dist)}m／経過 ${mins}分${secs}秒（ゲーム内）／地図 ${MAP_USES - S.mapLeft}回使用／実績 ${got} / ${ACH.length}</p>
+    `<p class="small">📍 ${W.ward}／歩いた距離 ${Math.round(S.dist)}m／経過 ${mins}分${secs}秒（ゲーム内）／地図 ${S.mapUsed}回使用／実績 ${got} / ${ACH.length}</p>
     <div id="endMap"></div>
     <p style="text-align:center"><button onclick="restartSame()">🔁 同じ場所でもう一回</button> <button class="rnd" onclick="startNew()">🎲 ランダムな区へ</button> <button class="sub" onclick="showIntro()">📍 区を選ぶ・実績</button></p>`;
   $("overlay").classList.remove("hidden");
@@ -766,10 +798,9 @@ function emoIcon(e, me = false) {
 }
 
 function openMap(free = !!S?.startPick) {
-  if (!S || S.mode !== "walk" || S.crisis || (!free && S.mapLeft <= 0) || S.mapOpen || S.busy) return;
-  if (!free) S.mapLeft--;
+  if (!S || S.mode !== "walk" || S.crisis || S.mapOpen || S.busy) return;
   S.mapOpen = true; S.mapFree = free;
-  $("mapTitle").textContent = free ? "📍 スタート地点（時間は止まっています・回数に数えません）" : "📱 立ち止まって地図を確認中…（便意は待ってくれない）";
+  $("mapTitle").textContent = free ? "📍 スタート地点（時間は止まっています・便意は上がりません）" : "📱 立ち止まって地図を確認中…（便意は待ってくれない）";
   $("mapWrap").classList.remove("hidden");
   if (!gameMap) {
     gameMap = L.map("map");
@@ -782,7 +813,32 @@ function openMap(free = !!S?.startPick) {
   if (S.path.length > 1) L.polyline(S.path, { color: "#d0504a", weight: 4 }).addTo(mapLayer);
   L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000 }).bindTooltip("いまここ", { permanent: true, direction: "top", offset: [0, -20] }).addTo(mapLayer);
   setTimeout(() => { gameMap.invalidateSize(); gameMap.setView(W.unproj(S.pos), 17); }, 50);
-  if (!free) log(`📱 地図を確認した（残り${S.mapLeft}回）`, "info");
+  if (!free) { S.mapUsed++; bump(5, "📱 立ち止まってスマホの地図を見たら、気がゆるんだ…"); }
+}
+
+// プレイ画面の常設ミニ地図（周囲100mほど）
+let miniMap = null, miniLayer = null, miniMe = null, miniLast = 0;
+function initMini() {
+  if (!miniMap) {
+    miniMap = L.map("mini", { zoomControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(miniMap);
+    miniLayer = L.layerGroup().addTo(miniMap);
+  }
+  miniLayer.clearLayers();
+  W.pois.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon(KIND[p.kind].emoji), interactive: false }).addTo(miniLayer));
+  W.police.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon("👮"), interactive: false }).addTo(miniLayer));
+  miniMe = L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000, interactive: false }).addTo(miniLayer);
+  setTimeout(() => { miniMap.invalidateSize(); miniMap.setView(W.unproj(S.pos), 18, { animate: false }); }, 50);
+  miniLast = 0;
+}
+function updateMini() {
+  if (!miniMap || !miniMe) return;
+  const now = performance.now();
+  if (now - miniLast < 300) return;
+  miniLast = now;
+  const ll = W.unproj(S.pos);
+  miniMe.setLatLng(ll);
+  miniMap.setView(ll, 18, { animate: false });
 }
 
 function closeMap(silent) {
@@ -840,8 +896,9 @@ function renderHud() {
   $("speed").textContent = `🚶 時速${(speed() * 3.6).toFixed(1)}km`;
   $("dist").textContent = `👣 ${Math.round(S.dist)}m`;
   $("area").textContent = `📍 ${W.ward}`;
-  $("mapBtn").textContent = S.startPick ? "🗺️ 地図を見る（無料）" : `🗺️ 地図を見る（${S.mapLeft}）`;
-  $("mapBtn").disabled = S.mode !== "walk" || (!S.startPick && S.mapLeft <= 0);
+  $("mapBtn").textContent = S.startPick ? "🗺️ 広い地図を見る（無料）" : "🗺️ 広い地図を見る（便意+5%）";
+  $("mapBtn").disabled = S.mode !== "walk" || !!S.crisis;
+  updateMini();
   if (S.startPick) {
     $("where").textContent = "スタート地点で方角を確認中";
     $("ahead").textContent = "";
