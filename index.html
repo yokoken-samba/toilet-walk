@@ -51,6 +51,9 @@
   #endMap { height: 240px; border-radius: 10px; margin: 8px 0; }
   .emo { font-size: 18px; line-height: 26px; text-align: center; background: #fff; border: 2px solid #4a7bd0; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
   .emo.me { font-size: 24px; line-height: 36px; background: #ffe36b; border: 3px solid #d0504a; }
+  .meWrap .emo.me { position: absolute; inset: 0; box-sizing: border-box; }
+  .meWrap .dir { position: absolute; inset: 0; }
+  .meWrap .dir::before { content: ""; position: absolute; left: 50%; top: -15px; transform: translateX(-50%); border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 16px solid #d0504a; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
   .small { font-size: .8rem; color: #777; }
   .wards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 8px 0; }
   #modal .wards button { margin: 0; padding: 8px 2px; font-size: .85rem; background: #5f7fa8; position: relative; }
@@ -77,7 +80,7 @@
   <div id="promptText"></div>
   <div id="choices"></div>
   <div id="tools">
-    <button id="mapBtn" onclick="openMap()">🗺️ 広い地図を見る（便意+5%）</button>
+    <button id="mapBtn" onclick="openMap()">🗺️ 広い地図を見る</button>
   </div>
   <div id="log"></div>
   <p class="small">地図データ © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap contributors</a></p>
@@ -309,7 +312,7 @@ function showHelp() {
     ・便意は<b>波</b>でやってくる。波はだんだん強く、間隔も短くなる<br>
     ・寒さ、段差、そして<b>トイレを前にした気のゆるみ</b>にも注意<br>
     ・便意が強いほど歩くのが遅くなる<br>
-    ・画面には周囲100mほどの地図が出ている。広い地図は何度でも見られるが、<b>見るたびに便意+5%</b></p>
+    ・画面には周囲100mほどの地図が出ている。広い地図は何度でも見られるが、<b>見るたびに便意が少し上がる</b>。矢印は進んでいる向き</p>
     <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
     <p style="text-align:center"><button onclick="showIntro()">↩️ 戻る</button></p>`;
   $("overlay").classList.remove("hidden");
@@ -318,6 +321,7 @@ function showHelp() {
 let lastWard = null;
 async function startNew(ward = null) {
   lastWard = ward;
+  if (S) S.mode = "end";
   $("modal").innerHTML = `<h2>📍 移動中…</h2><p style="text-align:center">${ward || "23区のどこか"}に向かっています…<br>（地図データを読み込み中。10秒ほどかかることがあります）</p>`;
   try {
     W = await loadWorld(ward);
@@ -360,7 +364,7 @@ function askStartDir() {
     return { label: `${arrows[d]} ${d}へ${o.name ? `（${o.name}）` : ""}`, fn: () => { S.startPick = false; setEdge(s, o.to); log(`🚶 ${d}へ歩き出した。`); } };
   });
   S.startPick = true;
-  setPrompt("🧭 どっちへ歩き出す？", choices, null, null, "選ぶまで時間は止まっています。地図をもう一度見ると便意+5%。");
+  setPrompt("🧭 どっちへ歩き出す？", choices, null, null, "選ぶまで時間は止まっています。");
 }
 
 function restartSame() { startGame(); }
@@ -648,7 +652,7 @@ function success() {
   const { p, floor } = S.inside;
   const noPaper = p.kind === "park" && Math.random() < 0.15;
   const b = S.b;
-  const score = Math.round(Math.pow(b / 100, 3) * 1000 * (noPaper ? 0.7 : 1));
+  const score = Math.round(Math.pow(b / 100, 3) * 1000 * (noPaper ? 0.7 : 1)) + overBonus();
   const ids = [];
   if (p.kind === "konbini") ids.push("k_" + p.chain);
   if (p.kind === "depart") {
@@ -668,7 +672,7 @@ function success() {
   if (S.dist >= 1000) ids.push("m_1km");
   finish(`<h2>🚽 間に合った…！</h2>
     <p>${esc(p.name)}${p.kind === "depart" ? " " + fl(floor) : ""}で無事に用を足した。<br>${noPaper ? "🧻 …と思ったら紙がない！ ポケットティッシュで何とかした。（スコア×0.7）<br>" : ""}この開放感、今年いちばんかもしれない。</p>
-    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）</p>`, unlockAch(ids, W.ward));
+    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）${bonusNote()}</p>`, unlockAch(ids, W.ward));
 }
 
 // ===== 限界：野糞という最後の選択（屋外・屋内どちらでも） =====
@@ -710,7 +714,7 @@ function crisis() {
   if (!signs.length) signs.push("🌙 人通りは少なそうだ");
   log("🚨 限界だ！！ もう一歩も動けない…！", "bad");
   setPrompt("🚨 限界突破。もう、ここでするしかない…？", [
-    { label: `${crisisPlace().label}（見つかったら0点）`, fn: () => {
+    { label: crisisPlace().label, fn: () => {
       setBusy("🫣 しゃがみこんだ…（誰も来ないで…）", 2.5, () => {
         const { risk } = crisisRisk();
         if (Math.random() < risk) caught(); else noguso();
@@ -718,18 +722,26 @@ function crisis() {
     } },
     { label: "💪 限界を超える", fn: () => {
       setBusy("💪 歯を食いしばり、全身の筋肉を総動員する…！", 2.5, () => {
-        if (Math.random() < 0.1) overcome(); else { log("💥 …超えられなかった。", "bad"); gameOver(); }
+        if (Math.random() < overChance()) overcome(); else { log("💥 …超えられなかった。", "bad"); gameOver(); }
       });
     } },
     { label: "😇 …あきらめる", fn: gameOver },
   ], null, null, signs.join("／") + "。大通りや交番の近く、店の中は見つかりやすい。");
 }
 
+// 限界突破：成功率は初回30%から毎回2/3（下限1%）、戻る便意は50%から毎回1.5倍（上限99%）
+const OVER_BONUS = 50;
+const overChance = () => Math.max(0.01, 0.3 * Math.pow(2 / 3, S.overcame || 0));
+const overLevel = () => Math.min(99, 50 * Math.pow(1.5, S.overcame || 0));
+const overBonus = () => (S.overcame || 0) * OVER_BONUS;
+const bonusNote = () => S.overcame ? `<br>💪 限界突破ボーナス +${overBonus()}（${S.overcame}回）` : "";
+
 function overcome() {
   S.crisis = false; S.crisisFront = false;
-  S.b = 50; S.wave.left = 0;
+  const lv = overLevel();
+  S.b = lv; S.wave.left = 0;
   S.overcame = (S.overcame || 0) + 1;
-  log("🌅 ……波が、引いていく。限界の向こう側に到達した！（便意50%）", "good");
+  log(`🌅 ……波が、引いていく。限界の向こう側に到達した！（便意${Math.round(lv)}%・スコア+${OVER_BONUS}）`, "good");
   const fresh = unlockAch(["x_over"], null);
   fresh.forEach((x) => log(`🏆 実績解除！ ${x.e} ${x.t}`, "info"));
   const pre = S.preCrisis || {};
@@ -754,7 +766,7 @@ function noguso() {
   S.endIcon = "🌳";
   finish(`<h2>🌌 史上最高の快感</h2>
     <p>${crisisPlace().spot}で、誰にも見られることなく、すべてを解き放った。<br>冬の澄んだ空気。遠くの除夜の鐘の練習。<br>人生でいちばんの開放感だった。（人としては何かを失った）</p>
-    <p>到着時の便意 <b>100%</b><br>スコア <b>1100</b>（1000 + 快感ボーナス 100）</p>`, unlockAch(["x_noguso"], null));
+    <p>到着時の便意 <b>100%</b><br>スコア <b>${1100 + overBonus()}</b>（1000 + 快感ボーナス 100${S.overcame ? " + 限界突破ボーナス " + overBonus() : ""}）</p>`, unlockAch(["x_noguso"], null));
 }
 
 function gameOver() {
@@ -796,6 +808,14 @@ function emoIcon(e, me = false) {
   const s = me ? 42 : 30;
   return L.divIcon({ className: "emo" + (me ? " me" : ""), html: e, iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
+// 進行方向の矢印つき現在地マーカー
+function meIcon() {
+  return L.divIcon({ className: "meWrap", html: `<div class="dir" style="transform:rotate(${S.heading}deg)"></div><div class="emo me">🧍</div>`, iconSize: [42, 42], iconAnchor: [21, 21] });
+}
+function setMeDir(marker) {
+  const d = marker?.getElement()?.querySelector(".dir");
+  if (d) d.style.transform = `rotate(${S.heading}deg)`;
+}
 
 function openMap(free = false) {
   if (!S || S.mode !== "walk" || S.crisis || S.mapOpen || S.busy) return;
@@ -811,9 +831,9 @@ function openMap(free = false) {
   W.pois.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon(KIND[p.kind].emoji) }).bindTooltip(p.name).addTo(mapLayer));
   W.police.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon("👮") }).bindTooltip(p.name).addTo(mapLayer));
   if (S.path.length > 1) L.polyline(S.path, { color: "#d0504a", weight: 4 }).addTo(mapLayer);
-  L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000 }).bindTooltip("いまここ", { permanent: true, direction: "top", offset: [0, -20] }).addTo(mapLayer);
+  L.marker(W.unproj(S.pos), { icon: meIcon(), zIndexOffset: 1000 }).bindTooltip("いまここ", { permanent: true, direction: "top", offset: [0, -34] }).addTo(mapLayer);
   setTimeout(() => { gameMap.invalidateSize(); gameMap.setView(W.unproj(S.pos), 17); }, 50);
-  if (!free) { S.mapUsed++; bump(5, "📱 立ち止まってスマホの地図を見たら、気がゆるんだ…"); }
+  if (!free) { S.mapUsed++; bump(1, "📱 立ち止まってスマホの地図を見たら、気がゆるんだ…"); }
 }
 
 // プレイ画面の常設ミニ地図（周囲100mほど）
@@ -827,7 +847,7 @@ function initMini() {
   miniLayer.clearLayers();
   W.pois.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon(KIND[p.kind].emoji), interactive: false }).addTo(miniLayer));
   W.police.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon("👮"), interactive: false }).addTo(miniLayer));
-  miniMe = L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000, interactive: false }).addTo(miniLayer);
+  miniMe = L.marker(W.unproj(S.pos), { icon: meIcon(), zIndexOffset: 1000, interactive: false }).addTo(miniLayer);
   setTimeout(() => { miniMap.invalidateSize(); miniMap.setView(W.unproj(S.pos), 18, { animate: false }); }, 50);
   miniLast = 0;
 }
@@ -838,6 +858,7 @@ function updateMini() {
   miniLast = now;
   const ll = W.unproj(S.pos);
   miniMe.setLatLng(ll);
+  setMeDir(miniMe);
   miniMap.setView(ll, 18, { animate: false });
 }
 
@@ -896,7 +917,7 @@ function renderHud() {
   $("speed").textContent = `🚶 時速${(speed() * 3.6).toFixed(1)}km`;
   $("dist").textContent = `👣 ${Math.round(S.dist)}m`;
   $("area").textContent = `📍 ${W.ward}`;
-  $("mapBtn").textContent = "🗺️ 広い地図を見る（便意+5%）";
+  $("mapBtn").textContent = "🗺️ 広い地図を見る";
   $("mapBtn").disabled = S.mode !== "walk" || !!S.crisis;
   updateMini();
   if (S.startPick) {
