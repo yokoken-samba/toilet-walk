@@ -341,7 +341,8 @@ function showHelp() {
     ・便意は<b>波</b>でやってくる。波はだんだん強く、間隔も短くなる<br>
     ・寒さ、段差、そして<b>トイレを前にした気のゆるみ</b>にも注意<br>
     ・便意が強いほど歩くのが遅くなる<br>
-    ・画面には周囲100mほどの地図が出ている。広い地図は何度でも見られるが、<b>見るたびに便意が少し上がる</b>。矢印は進んでいる向き</p>
+    ・画面には周囲100mほどの地図が出ている。広い地図は何度でも見られるが、<b>見るたびに便意が少し上がる</b>。矢印は進んでいる向き<br>
+    ・文字表示中に画面をクリックすると、すぐに全文が表示される</p>
     <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
     <p style="text-align:center"><button onclick="showIntro()">↩️ 戻る</button></p>`;
   $("overlay").classList.remove("hidden");
@@ -374,6 +375,7 @@ function startGame() {
   const first = pick(W.adj.get(s));
   setEdge(s, first.to);
   if (mapLayer) mapLayer.clearLayers();
+  typers.log.clear();
   $("log").innerHTML = "";
   $("overlay").classList.add("hidden");
   log(`📍 ${W.ward}のあたり。年末の散歩中…`, "info");
@@ -820,6 +822,9 @@ function finish(html, fresh = []) {
     <div id="endMap"></div>
     <p style="text-align:center"><button onclick="restartSame()">🔁 同じ場所でもう一回</button> <button class="rnd" onclick="startNew()">🎲 ランダムな区へ</button> <button class="sub" onclick="showIntro()">📍 区を選ぶ・実績</button></p>`;
   $("overlay").classList.remove("hidden");
+  typers.modal.clear();
+  const story = $("modal").querySelector("h2 + p");
+  if (story) typers.modal.add(story);
   renderChoices();
   try {
     if (endMap) endMap.remove();
@@ -902,9 +907,43 @@ function closeMap(silent) {
 function log(msg, cls = "") {
   const p = document.createElement("p");
   p.textContent = msg; if (cls) p.className = cls;
-  $("log").prepend(p);
-  while ($("log").children.length > 40) $("log").lastChild.remove();
+  typers.log.add(p, () => {
+    $("log").prepend(p);
+    while ($("log").children.length > 40) $("log").lastChild.remove();
+  });
 }
+
+// 文字を1文字ずつ表示する（ログ・問いかけ・エンディングで別々に進む）。クリックで即全表示
+const TYPE_MS = 10;
+function textParts(el) {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), parts = [];
+  for (let n; (n = w.nextNode()); ) { parts.push({ n, t: n.data }); n.data = ""; }
+  return parts;
+}
+function makeTyper() {
+  const q = [];
+  let timer = null;
+  const open = (it) => { if (!it.parts) { if (it.start) it.start(); it.parts = textParts(it.el); } };
+  const tick = () => {
+    while (q.length) {
+      const it = q[0];
+      open(it);
+      const p = it.parts.find((x) => x.n.isConnected && x.n.data.length < x.t.length);
+      if (!p) { q.shift(); continue; }
+      p.n.data += String.fromCodePoint(p.t.codePointAt(p.n.data.length));
+      return;
+    }
+    clearInterval(timer); timer = null;
+  };
+  return {
+    add(el, start) { q.push({ el, start }); if (!timer) timer = setInterval(tick, TYPE_MS); },
+    flush() { q.forEach((it) => { open(it); it.parts.forEach((x) => (x.n.data = x.t)); }); q.length = 0; },
+    clear() { q.length = 0; },
+  };
+}
+const typers = { log: makeTyper(), prompt: makeTyper(), modal: makeTyper() };
+document.addEventListener("click", () => Object.values(typers).forEach((t) => t.flush()), true);
+let lastPrompt = null;
 
 function setPrompt(text, choices, countdown = null, def = null, note = "") {
   S.prompt = { text, choices, countdown, total: countdown, def, note };
@@ -927,7 +966,13 @@ function choose(i) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function renderChoices() {
   const p = S?.prompt;
-  $("promptText").innerHTML = p ? esc(p.text) + (p.note ? `<div class="small">${esc(p.note)}</div>` : "") : "";
+  const pt = p ? esc(p.text) + (p.note ? `<div class="small">${esc(p.note)}</div>` : "") : "";
+  if (pt !== lastPrompt) {
+    lastPrompt = pt;
+    $("promptText").innerHTML = pt;
+    typers.prompt.clear();
+    if (pt) typers.prompt.add($("promptText"));
+  }
   $("choices").innerHTML = p ? p.choices.map((c, i) =>
     `<button class="${i === p.def ? "def" : ""} ${/入る！/.test(c.label) ? "good" : ""}" onclick="choose(${i})">${esc(c.label)}${i === p.def && p.countdown != null ? ` <span id="cd"></span>` : ""}</button>`).join("") : "";
   $("busy").classList.toggle("hidden", !S?.busy);
