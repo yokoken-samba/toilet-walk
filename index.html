@@ -52,6 +52,16 @@
   .emo { font-size: 18px; line-height: 26px; text-align: center; background: #fff; border: 2px solid #4a7bd0; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
   .emo.me { font-size: 24px; line-height: 36px; background: #ffe36b; border: 3px solid #d0504a; }
   .small { font-size: .8rem; color: #777; }
+  .wards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 8px 0; }
+  #modal .wards button { margin: 0; padding: 8px 2px; font-size: .85rem; background: #5f7fa8; position: relative; }
+  #modal .wards button.cleared::after { content: "🚽"; position: absolute; top: -6px; right: -4px; font-size: .75rem; }
+  #modal button.rnd { background: #d07a2a; font-size: 1.1rem; padding: 12px 20px; }
+  #modal button.sub { background: #888; }
+  .achList { display: grid; gap: 6px; }
+  .ach { display: flex; gap: 10px; align-items: center; background: #f2f2f2; border-radius: 10px; padding: 6px 10px; opacity: .5; }
+  .ach.got { background: #fff4d0; opacity: 1; }
+  .ach .ae { font-size: 1.6rem; }
+  .newAch { background: #fff4d0; border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
 </style>
 </head>
 <body>
@@ -85,6 +95,7 @@ const RADIUS = 1000;      // 読み込む範囲（m）
 const ENTER_DIST = 28;    // 建物に入れる距離（m）
 const MAP_USES = 5;
 const BOWEL_SPEED = 2;    // 便意の波（周期・上昇・下降）の進む速さ
+const RECOVER = 0.8;      // 波のあとに便意が収まる速さの倍率
 const ENDPOINTS = [
   "https://overpass.private.coffee/api/interpreter",
   "https://overpass-api.de/api/interpreter",
@@ -108,6 +119,70 @@ const KIND = {
   park: { emoji: "🚻", label: "公衆トイレ" },
 };
 
+// ===== 実績 =====
+const CHAINS = [
+  ["seven", /セブン|7-?eleven|seven/i], ["famima", /ファミリーマート|ファミマ|familymart/i],
+  ["lawson", /ローソン|lawson/i], ["ministop", /ミニストップ|ministop/i],
+  ["daily", /デイリーヤマザキ|ヤマザキ|daily ?yamazaki/i], ["newdays", /newdays|ニューデイズ/i],
+];
+const chainOf = (s) => (CHAINS.find(([, re]) => re.test(s)) || ["other"])[0];
+// secret: 解除するまで名前も条件も「？？？」
+const ACH = [
+  { id: "k_seven", e: "🟧", t: "セブンで救われた", d: "セブン‐イレブンで用を足す" },
+  { id: "k_famima", e: "🟩", t: "ファミマは第二の我が家", d: "ファミリーマートで用を足す" },
+  { id: "k_lawson", e: "🟦", t: "ローソンの青い光", d: "ローソンで用を足す" },
+  { id: "k_ministop", e: "🍦", t: "ミニストップで一息", d: "ミニストップで用を足す" },
+  { id: "k_daily", e: "🍞", t: "デイリーヤマザキの恩恵", d: "デイリーヤマザキで用を足す" },
+  { id: "k_newdays", e: "🚃", t: "駅ナカの奇跡", d: "NewDaysで用を足す" },
+  { id: "k_other", e: "🏪", t: "名もなきコンビニの英雄", d: "大手以外のコンビニで用を足す" },
+  { id: "d_clear", e: "🏬", t: "デパートは裏切らない", d: "デパート・商業施設で用を足す" },
+  { id: "d_high", e: "🗼", t: "天空のトイレ", d: "デパートの5階以上で用を足す" },
+  { id: "d_base", e: "🕳️", t: "デパ地下の安らぎ", d: "デパートの地下で用を足す" },
+  { id: "d_queue", e: "🧍", t: "行列の勝者", d: "トイレの行列に並んで間に合う" },
+  { id: "d_elev", e: "🛗", t: "密室を耐え抜いた", d: "エレベーターを使って間に合う" },
+  { id: "p_clear", e: "🌳", t: "公園の守護者", d: "公衆トイレで用を足す" },
+  { id: "p_paper", e: "🧻", t: "紙がない", d: "公衆トイレで紙がなかった", secret: true },
+  { id: "x_knock", e: "✊", t: "入ってまーす", d: "使用中のトイレをノックして待ち、間に合う" },
+  { id: "s_god", e: "🏆", t: "神の括約筋", d: "便意97%以上で用を足す" },
+  { id: "s_90", e: "🥇", t: "ギリギリの美学", d: "便意90%以上で用を足す" },
+  { id: "s_early", e: "🐣", t: "早すぎる決断", d: "便意50%未満で用を足す" },
+  { id: "m_nomap", e: "🧭", t: "土地勘の男", d: "地図を一度も使わずに間に合う" },
+  { id: "m_1km", e: "👣", t: "長い旅路", d: "1km以上歩いて間に合う" },
+  { id: "f_first", e: "😇", t: "大人だって、もらす", d: "はじめての決壊", secret: true },
+  { id: "f_front", e: "🚪", t: "あと一歩だった", d: "トイレを目の前にして決壊", secret: true },
+  { id: "f_inside", e: "🏢", t: "館内放送で呼ばれそう", d: "建物の中で決壊", secret: true },
+  { id: "w_5", e: "🗾", t: "5区の旅人", d: "5つの区で間に合う" },
+  { id: "w_23", e: "👑", t: "23区トイレ制覇", d: "23区すべてで間に合う" },
+];
+const ACH_KEY = "toiletwalk.ach.v1";
+function loadAch() {
+  try { const v = JSON.parse(localStorage.getItem(ACH_KEY)); if (v && v.got) return { got: v.got, wards: v.wards || [] }; } catch {}
+  return { got: {}, wards: [] };
+}
+function saveAch(a) { try { localStorage.setItem(ACH_KEY, JSON.stringify(a)); } catch {} }
+// 条件を満たしたIDを渡し、今回はじめて解除したものを返す
+function unlockAch(ids, clearedWard) {
+  const a = loadAch();
+  if (clearedWard && !a.wards.includes(clearedWard)) a.wards.push(clearedWard);
+  if (a.wards.length >= 5) ids.push("w_5");
+  if (a.wards.length >= 23) ids.push("w_23");
+  const fresh = [...new Set(ids)].filter((id) => !a.got[id]);
+  fresh.forEach((id) => (a.got[id] = Date.now()));
+  saveAch(a);
+  return fresh.map((id) => ACH.find((x) => x.id === id));
+}
+function showAchievements() {
+  const a = loadAch(), n = ACH.filter((x) => a.got[x.id]).length;
+  $("modal").innerHTML = `<h2>🏆 実績 ${n} / ${ACH.length}</h2>
+    <p class="small" style="text-align:center">間に合った区：${a.wards.length} / 23${a.wards.length ? `（${a.wards.join("・")}）` : ""}</p>
+    <div class="achList">${ACH.map((x) => {
+      const got = a.got[x.id], hide = x.secret && !got;
+      return `<div class="ach ${got ? "got" : ""}"><span class="ae">${hide ? "❔" : x.e}</span><div><b>${hide ? "？？？" : x.t}</b><div class="small">${hide ? "？？？" : x.d}</div></div></div>`;
+    }).join("")}</div>
+    <p style="text-align:center"><button onclick="showIntro()">↩️ 戻る</button></p>`;
+  $("overlay").classList.remove("hidden");
+}
+
 const $ = (id) => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -128,9 +203,9 @@ async function overpass(q) {
   throw new Error("地図データを取得できませんでした。少し待ってからもう一度お試しください。");
 }
 
-async function loadWorld() {
+async function loadWorld(wardName) {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const [ward, wl, wo] = pick(WARDS);
+    const [ward, wl, wo] = wardName ? WARDS.find((w) => w[0] === wardName) : pick(WARDS);
     const ang = rand(0, Math.PI * 2), d = rand(0, 900);
     const lat0 = wl + (d * Math.cos(ang)) / 110540;
     const lon0 = wo + (d * Math.sin(ang)) / (111320 * Math.cos((wl * Math.PI) / 180));
@@ -174,7 +249,7 @@ function buildWorld(data, ward, lat0, lon0) {
     let name = t.name || t.brand || (kind === "park" ? "公衆トイレ" : KIND[kind].label);
     if (t.branch && !name.includes(t.branch)) name += ` ${t.branch}${t.branch.endsWith("店") ? "" : "店"}`;
     if (kind === "park" && !/トイレ|便所/.test(name)) name += "（トイレ）";
-    pois.push({ kind, name, x: p.x, y: p.y, rect });
+    pois.push({ kind, name, x: p.x, y: p.y, rect, chain: kind === "konbini" ? chainOf(`${t.brand || ""} ${t.name || ""} ${t["brand:en"] || ""}`) : null });
   }
   const link = (a, b, info) => {
     if (!nodes.has(a) || !nodes.has(b) || a === b) return;
@@ -217,18 +292,23 @@ function showIntro() {
     ・便意が強いほど歩くのが遅くなる<br>
     ・周辺の地図は<b>5回だけ</b>見られる</p>
     <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
-    <p style="text-align:center"><button onclick="startNew()">📍 23区のどこかへ</button></p>
-    <p class="small">1プレイ5分以内。地図データは OpenStreetMap を使用しています。</p>`;
+    <p style="text-align:center"><button class="rnd" onclick="startNew()">🎲 23区のどこかへ（ランダム）</button></p>
+    <p style="margin-bottom:0"><b>📍 区を選んでスタート</b></p>
+    <div class="wards">${WARDS.map(([w]) => `<button class="${loadAch().wards.includes(w) ? "cleared" : ""}" onclick="startNew('${w}')">${w}</button>`).join("")}</div>
+    <p style="text-align:center"><button class="sub" onclick="showAchievements()">🏆 実績（${ACH.filter((x) => loadAch().got[x.id]).length} / ${ACH.length}）</button></p>
+    <p class="small">1プレイ5分以内。🚽は間に合ったことのある区。地図データは OpenStreetMap を使用しています。</p>`;
   $("overlay").classList.remove("hidden");
 }
 
-async function startNew() {
-  $("modal").innerHTML = `<h2>📍 移動中…</h2><p style="text-align:center">23区のどこかに向かっています…<br>（地図データを読み込み中。10秒ほどかかることがあります）</p>`;
+let lastWard = null;
+async function startNew(ward = null) {
+  lastWard = ward;
+  $("modal").innerHTML = `<h2>📍 移動中…</h2><p style="text-align:center">${ward || "23区のどこか"}に向かっています…<br>（地図データを読み込み中。10秒ほどかかることがあります）</p>`;
   try {
-    W = await loadWorld();
+    W = await loadWorld(ward);
     startGame();
   } catch (e) {
-    $("modal").innerHTML = `<h2>😵 読み込み失敗</h2><p>${e.message}</p><p style="text-align:center"><button onclick="startNew()">もう一度</button></p>`;
+    $("modal").innerHTML = `<h2>😵 読み込み失敗</h2><p>${e.message}</p><p style="text-align:center"><button onclick="startNew(lastWard)">もう一度</button> <button class="sub" onclick="showIntro()">↩️ 戻る</button></p>`;
   }
 }
 
@@ -285,7 +365,7 @@ function updateBowel(realDt) {
     S.b += inc * (S.holding ? 0.5 : 1);
   } else {
     // 波のあとは徐々に下がるが、波を重ねるごとに下がり幅は小さく、底も高くなる
-    const floor = 15 + 7 * w.n, dec = Math.max(0.06, 0.5 - 0.08 * w.n);
+    const floor = 15 + 7 * w.n, dec = Math.max(0.06, 0.5 - 0.08 * w.n) * RECOVER;
     if (S.b > floor) S.b = Math.max(floor, S.b - dec * dt);
   }
   if (S.relax) S.b += S.relax * realDt;
@@ -442,7 +522,7 @@ const fl = (f) => (f < 0 ? `B${-f}` : `${f}F`);
 function enter(i) {
   const p = W.pois[i];
   const st = (S.poiState[i] ||= makeState(p));
-  S.mode = "inside";
+  S.mode = "inside"; S.waited = null;
   S.inside = { i, p, st, floor: 1 };
   log(`${KIND[p.kind].emoji} ${p.name}に入った。`, "info");
   if (p.kind === "konbini") { bump(rand(3, 6), "😮‍💨 店内の暖房でホッとして、気がゆるむ…"); konbiniScene(); }
@@ -506,6 +586,7 @@ function travel(how, f) {
   const n = Math.abs(f - S.inside.floor) - (S.inside.floor * f < 0 ? 1 : 0);
   const done = () => { S.inside.floor = f; log(`${fl(f)}に着いた。`); departScene(); };
   if (how === "elev") {
+    S.usedElev = true;
     setBusy("🛗 ボタンを押した…なかなか来ない…", rand(2, 11), () => {
       if (Math.random() < 0.5) bump(rand(3, 6), "🛗 満員のエレベーター。密室で気がゆるみかける…");
       setBusy(`🛗 ${fl(f)}へ移動中…`, 1 + n * 0.7, done);
@@ -515,10 +596,11 @@ function travel(how, f) {
 
 // 個室の前。kind: single（1つだけ）/ queue（行列）
 function toiletDoor(pOcc, kind, back) {
+  S.waited = null;
   if (Math.random() < pOcc) {
     const text = kind === "queue" ? `🚻 満室！ ${1 + Math.floor(Math.random() * 3)}人並んでいる…` : "🚪 使用中…！ 中から物音がする";
     setPrompt(text, [
-      { label: kind === "queue" ? "🧍 並んで待つ" : "✊ ノックして待つ", fn: () => setBusy(kind === "queue" ? "🧍 列に並んでいる…（前の人、早く…）" : "✊ コンコン…「入ってまーす」", rand(5, 15), toiletFree) },
+      { label: kind === "queue" ? "🧍 並んで待つ" : "✊ ノックして待つ", fn: () => { S.waited = kind; setBusy(kind === "queue" ? "🧍 列に並んでいる…（前の人、早く…）" : "✊ コンコン…「入ってまーす」", rand(5, 15), toiletFree); } },
       { label: kind === "queue" ? "↩️ 別の階を探す" : "🚶 あきらめる", fn: back },
     ]);
   } else toiletFree();
@@ -547,29 +629,52 @@ function rank(b) {
 
 function success() {
   S.relax = 0;
-  const noPaper = S.inside?.p.kind === "park" && Math.random() < 0.15;
+  const { p, floor } = S.inside;
+  const noPaper = p.kind === "park" && Math.random() < 0.15;
   const b = S.b;
   const score = Math.round(Math.pow(b / 100, 3) * 1000 * (noPaper ? 0.7 : 1));
+  const ids = [];
+  if (p.kind === "konbini") ids.push("k_" + p.chain);
+  if (p.kind === "depart") {
+    ids.push("d_clear");
+    if (floor >= 5) ids.push("d_high");
+    if (floor < 0) ids.push("d_base");
+  }
+  if (p.kind === "park") ids.push("p_clear");
+  if (noPaper) ids.push("p_paper");
+  if (S.waited === "queue") ids.push("d_queue");
+  if (S.waited === "single") ids.push("x_knock");
+  if (S.usedElev) ids.push("d_elev");
+  if (b >= 97) ids.push("s_god");
+  if (b >= 90) ids.push("s_90");
+  if (b < 50) ids.push("s_early");
+  if (S.mapLeft === MAP_USES) ids.push("m_nomap");
+  if (S.dist >= 1000) ids.push("m_1km");
   finish(`<h2>🚽 間に合った…！</h2>
-    <p>${S.inside.p.name}で無事に用を足した。<br>${noPaper ? "🧻 …と思ったら紙がない！ ポケットティッシュで何とかした。（スコア×0.7）<br>" : ""}この開放感、今年いちばんかもしれない。</p>
-    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）</p>`);
+    <p>${esc(p.name)}${p.kind === "depart" ? " " + fl(floor) : ""}で無事に用を足した。<br>${noPaper ? "🧻 …と思ったら紙がない！ ポケットティッシュで何とかした。（スコア×0.7）<br>" : ""}この開放感、今年いちばんかもしれない。</p>
+    <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）</p>`, unlockAch(ids, W.ward));
 }
 
 function gameOver() {
-  const where = S.inside ? `${S.inside.p.name}の中` : `${S.edge.name || "名もない路地"}の路上`;
+  const where = S.inside ? `${esc(S.inside.p.name)}の中` : `${esc(S.edge.name || "名もない路地")}の路上`;
+  const ids = ["f_first"];
+  if (S.relax > 0) ids.push("f_front");
+  else if (S.inside) ids.push("f_inside");
   finish(`<h2>💥 …………。</h2>
     <p>${where}で、限界を迎えた。<br>年の瀬の東京に、静かな悲劇がひとつ。</p>
-    <p>スコア <b>0</b>（😇 おもらし）</p>`);
+    <p>スコア <b>0</b>（😇 おもらし）</p>`, unlockAch(ids, null));
 }
 
-function finish(html) {
+function finish(html, fresh = []) {
   S.mode = "end"; S.prompt = null; S.busy = null;
   closeMap(true);
   const mins = Math.floor((S.gt) / 60), secs = Math.floor(S.gt % 60);
+  const a = loadAch(), got = ACH.filter((x) => a.got[x.id]).length;
   $("modal").innerHTML = html +
-    `<p class="small">📍 ${W.ward}／歩いた距離 ${Math.round(S.dist)}m／経過 ${mins}分${secs}秒（ゲーム内）／地図 ${MAP_USES - S.mapLeft}回使用</p>
+    fresh.map((x) => `<div class="newAch">🏆 実績解除！ ${x.e} <b>${x.t}</b><div class="small">${x.d}</div></div>`).join("") +
+    `<p class="small">📍 ${W.ward}／歩いた距離 ${Math.round(S.dist)}m／経過 ${mins}分${secs}秒（ゲーム内）／地図 ${MAP_USES - S.mapLeft}回使用／実績 ${got} / ${ACH.length}</p>
     <div id="endMap"></div>
-    <p style="text-align:center"><button onclick="restartSame()">🔁 同じ場所でもう一回</button> <button onclick="startNew()">📍 別の場所へ</button></p>`;
+    <p style="text-align:center"><button onclick="restartSame()">🔁 同じ場所でもう一回</button> <button class="rnd" onclick="startNew()">🎲 ランダムな区へ</button> <button class="sub" onclick="showIntro()">📍 区を選ぶ・実績</button></p>`;
   $("overlay").classList.remove("hidden");
   renderChoices();
   try {
