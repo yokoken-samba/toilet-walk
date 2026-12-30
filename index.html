@@ -64,7 +64,6 @@
   <div id="promptText"></div>
   <div id="choices"></div>
   <div id="tools">
-    <button id="runBtn" onclick="toggleRun()">🏃 走る</button>
     <button id="mapBtn" onclick="openMap()">🗺️ 地図を見る（5）</button>
   </div>
   <div id="log"></div>
@@ -72,7 +71,7 @@
 </div>
 
 <div id="mapWrap" class="hidden">
-  <div class="bar"><span>📱 立ち止まって地図を確認中…（便意は待ってくれない）</span><button onclick="closeMap()">閉じて歩く</button></div>
+  <div class="bar"><span id="mapTitle">📱 立ち止まって地図を確認中…（便意は待ってくれない）</span><button onclick="closeMap()">閉じて歩く</button></div>
   <div id="map"></div>
 </div>
 
@@ -85,6 +84,7 @@ const WALK = 1.4;         // 成人男性の歩行速度 m/s（時速約5km）
 const RADIUS = 1000;      // 読み込む範囲（m）
 const ENTER_DIST = 28;    // 建物に入れる距離（m）
 const MAP_USES = 5;
+const BOWEL_SPEED = 2;    // 便意の波（周期・上昇・下降）の進む速さ
 const ENDPOINTS = [
   "https://overpass.private.coffee/api/interpreter",
   "https://overpass-api.de/api/interpreter",
@@ -212,7 +212,7 @@ function showIntro() {
     ・基本はまっすぐ歩く。交差点や建物の前で行き先を選ぶ（迷うと自動で直進）<br>
     ・便意は<b>波</b>でやってくる。波はだんだん強く、間隔も短くなる<br>
     ・寒さ、段差、そして<b>トイレを前にした気のゆるみ</b>にも注意<br>
-    ・便意が強いほど歩くのが遅くなる。走ると速いが便意が上がる<br>
+    ・便意が強いほど歩くのが遅くなる<br>
     ・周辺の地図は<b>5回だけ</b>見られる</p>
     <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
     <p style="text-align:center"><button onclick="startNew()">📍 23区のどこかへ</button></p>
@@ -235,7 +235,7 @@ function startGame() {
   S = {
     mode: "walk", b: 38, rt: 0, gt: 0, clock: startClock,
     wave: { n: 0, next: rand(40, 55), left: 0 },
-    running: false, holding: false, relax: 0,
+    holding: false, relax: 0,
     prompt: null, busy: null, mapLeft: MAP_USES, mapOpen: false,
     dist: 0, path: [], near: new Set(), seen: new Set(), poiState: {},
     evtTimer: rand(12, 20), inside: null, edge: null, heading: 0, lastPathDist: -99,
@@ -250,13 +250,14 @@ function startGame() {
   log("🌀 ……ん？ お腹が…ギュルッ。これは来た。", "bad");
   log("トイレを探そう。コンビニか、デパートか、公園か…。", "info");
   renderChoices();
+  openMap(true);
 }
 
 function restartSame() { startGame(); }
 
 // ===== 便意 =====
-function updateBowel(dt) {
-  const w = S.wave;
+function updateBowel(realDt) {
+  const w = S.wave, dt = realDt * BOWEL_SPEED;
   w.next -= dt;
   if (w.next <= 0) {
     w.n++;
@@ -273,8 +274,7 @@ function updateBowel(dt) {
     const floor = 15 + 7 * w.n, dec = Math.max(0.06, 0.5 - 0.08 * w.n);
     if (S.b > floor) S.b = Math.max(floor, S.b - dec * dt);
   }
-  if (S.running && isMoving()) S.b += 0.35 * dt;
-  if (S.relax) S.b += S.relax * dt;
+  if (S.relax) S.b += S.relax * realDt;
   S.b = Math.max(0, Math.min(100, S.b));
 }
 
@@ -284,7 +284,7 @@ function onWave() {
     setPrompt("🌊 波が来た！ どうする？", [
       { label: "🧍 立ち止まって耐える（波を弱める）", fn: () => {
         S.holding = true;
-        setBusy("🧍 内股で立ち止まって耐えている…", S.wave.left / 7 + 0.4, () => { S.holding = false; log("…波が引いていく。"); });
+        setBusy("🧍 内股で立ち止まって耐えている…", S.wave.left / (7 * BOWEL_SPEED) + 0.4, () => { S.holding = false; log("…波が引いていく。"); });
       } },
       { label: "🚶 歩き続ける", fn: () => {} },
     ], 2.5, 1);
@@ -297,7 +297,7 @@ function bump(v, msg) {
 }
 
 const isMoving = () => S.mode === "walk" && !S.prompt && !S.busy && !S.mapOpen;
-const speed = () => WALK * (1 - 0.55 * Math.pow(S.b / 100, 1.5)) * (S.running ? 1.8 : 1);
+const speed = () => WALK * (1 - 0.55 * Math.pow(S.b / 100, 1.5));
 
 // ===== 移動 =====
 const bearing = (p, q) => (Math.atan2(q.x - p.x, q.y - p.y) * 180) / Math.PI;
@@ -428,7 +428,7 @@ const fl = (f) => (f < 0 ? `B${-f}` : `${f}F`);
 function enter(i) {
   const p = W.pois[i];
   const st = (S.poiState[i] ||= makeState(p));
-  S.mode = "inside"; S.running = false;
+  S.mode = "inside";
   S.inside = { i, p, st, floor: 1 };
   log(`${KIND[p.kind].emoji} ${p.name}に入った。`, "info");
   if (p.kind === "konbini") { bump(rand(3, 6), "😮‍💨 店内の暖房でホッとして、気がゆるむ…"); konbiniScene(); }
@@ -576,9 +576,11 @@ function emoIcon(e, me = false) {
   return L.divIcon({ className: "emo" + (me ? " me" : ""), html: e, iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 
-function openMap() {
-  if (!S || S.mode !== "walk" || S.mapLeft <= 0 || S.mapOpen || S.busy) return;
-  S.mapLeft--; S.mapOpen = true;
+function openMap(free = false) {
+  if (!S || S.mode !== "walk" || (!free && S.mapLeft <= 0) || S.mapOpen || S.busy) return;
+  if (!free) S.mapLeft--;
+  S.mapOpen = true; S.mapFree = free;
+  $("mapTitle").textContent = free ? "📍 スタート地点（時間は止まっています・回数に数えません）" : "📱 立ち止まって地図を確認中…（便意は待ってくれない）";
   $("mapWrap").classList.remove("hidden");
   if (!gameMap) {
     gameMap = L.map("map");
@@ -590,19 +592,14 @@ function openMap() {
   if (S.path.length > 1) L.polyline(S.path, { color: "#d0504a", weight: 4 }).addTo(mapLayer);
   L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000 }).bindTooltip("いまここ", { permanent: true, direction: "top", offset: [0, -20] }).addTo(mapLayer);
   setTimeout(() => { gameMap.invalidateSize(); gameMap.setView(W.unproj(S.pos), 17); }, 50);
-  log(`📱 地図を確認した（残り${S.mapLeft}回）`, "info");
+  if (!free) log(`📱 地図を確認した（残り${S.mapLeft}回）`, "info");
 }
 
 function closeMap(silent) {
   $("mapWrap").classList.add("hidden");
-  if (S) S.mapOpen = false;
+  if (S) { S.mapOpen = false; S.mapFree = false; }
 }
 
-function toggleRun() {
-  if (!S || S.mode !== "walk") return;
-  S.running = !S.running;
-  log(S.running ? "🏃 走り出した！（速いけど、揺れる…）" : "🚶 歩きに戻した。");
-}
 
 // ===== UI =====
 function log(msg, cls = "") {
@@ -650,14 +647,11 @@ function renderHud() {
   $("face").classList.toggle("shake", b >= 80 || S.wave.left > 0);
   const c = new Date(S.clock.getTime() + S.gt * 1000);
   $("clock").textContent = `12/30 ${String(c.getHours()).padStart(2, "0")}:${String(c.getMinutes()).padStart(2, "0")}`;
-  $("speed").textContent = `${S.running ? "🏃" : "🚶"} 時速${(speed() * 3.6).toFixed(1)}km`;
+  $("speed").textContent = `🚶 時速${(speed() * 3.6).toFixed(1)}km`;
   $("dist").textContent = `👣 ${Math.round(S.dist)}m`;
   $("area").textContent = `📍 ${W.ward}`;
   $("mapBtn").textContent = `🗺️ 地図を見る（${S.mapLeft}）`;
   $("mapBtn").disabled = S.mode !== "walk" || S.mapLeft <= 0;
-  $("runBtn").disabled = S.mode !== "walk";
-  $("runBtn").classList.toggle("on", S.running);
-  $("runBtn").textContent = S.running ? "🚶 歩く" : "🏃 走る";
   if (S.mode === "walk") {
     $("where").textContent = `${S.edge.name || "名もない路地"}を${dir8(S.heading)}へ${isMoving() ? "歩いている" : "（立ち止まっている）"}`;
     $("ahead").textContent = `次の分かれ道まで 約${Math.max(0, Math.round((S.edge.len - S.edge.t) / 5) * 5)}m`;
@@ -677,6 +671,7 @@ function tick() {
   const dt = Math.min(0.25, (now - last) / 1000);
   last = now;
   if (!S || S.mode === "end") return;
+  if (S.mapFree) { renderHud(); return; }
   S.rt += dt; S.gt += dt * K;
   updateBowel(dt);
   if (S.busy) {
