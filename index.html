@@ -660,41 +660,59 @@ function success() {
     <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）</p>`, unlockAch(ids, W.ward));
 }
 
-// ===== 限界（屋外のみ）：野糞という最後の選択 =====
+// ===== 限界：野糞という最後の選択（屋外・屋内どちらでも） =====
 function crisisRisk() {
-  const major = MAJOR.test(S.edge.hw || "") || /pedestrian/.test(S.edge.hw || "");
+  const kind = S.inside?.p.kind;
+  const major = !S.inside && (MAJOR.test(S.edge.hw || "") || /pedestrian/.test(S.edge.hw || ""));
   const kobanD = W.police.reduce((m, q) => Math.min(m, Math.hypot(q.x - S.pos.x, q.y - S.pos.y)), Infinity);
   let risk = 0.72;
   if (major) risk += 0.14;
+  if (kind === "konbini") risk += 0.12;      // 店員・防犯カメラ
+  else if (kind === "depart") risk += 0.18;  // 警備員・人混み
+  else if (kind === "park") risk -= 0.04;    // 植え込みがある
   if (kobanD < 100) risk += 0.2; else if (kobanD < 250) risk += 0.08;
-  return { risk: Math.min(0.98, risk), major, kobanD };
+  return { risk: Math.min(0.98, risk), major, kobanD, kind };
+}
+
+function crisisPlace() {
+  const kind = S.inside?.p.kind;
+  if (kind === "konbini") return { spot: "店の裏手の物陰", label: "🏪 店の裏手に駆け込んで野糞する" };
+  if (kind === "depart") return { spot: `${esc(S.inside.p.name)}の非常階段の踊り場`, label: "🏬 非常階段に駆け込んで野糞する" };
+  if (kind === "park") return { spot: "公園の植え込みの陰", label: "🌳 植え込みの陰で野糞する" };
+  return { spot: `${esc(S.edge.name || "名もない路地")}の物陰`, label: "🌳 物陰で野糞する" };
 }
 
 function crisis() {
+  S.crisisFront = S.relax > 0;
   S.b = 100; S.crisis = true; S.busy = null; S.relax = 0;
   closeMap(true);
-  const { major, kobanD } = crisisRisk();
+  const { major, kobanD, kind } = crisisRisk();
   const signs = [];
   if (major) signs.push("🚗 ここは人通りの多い大通りだ");
+  if (kind === "konbini") signs.push("📹 店員の目と防犯カメラがある");
+  if (kind === "depart") signs.push("👮‍♂️ 館内には警備員が巡回している");
+  if (kind === "park") signs.push("🌳 植え込みなら少しは隠れられそうだ");
   if (kobanD < 100) signs.push("👮 すぐそこに交番が見える…！");
   else if (kobanD < 250) signs.push("👮 近くに交番があったはず…");
   if (!signs.length) signs.push("🌙 人通りは少なそうだ");
-  log("🚨 限界だ！！ もう一歩も歩けない…！", "bad");
+  log("🚨 限界だ！！ もう一歩も動けない…！", "bad");
   setPrompt("🚨 限界突破。もう、ここでするしかない…？", [
-    { label: "🌳 物陰で野糞する（見つかったら0点）", fn: () => {
-      setBusy("🌳 物陰にしゃがみこんだ…（誰も来ないで…）", 2.5, () => {
+    { label: `${crisisPlace().label}（見つかったら0点）`, fn: () => {
+      setBusy("🫣 しゃがみこんだ…（誰も来ないで…）", 2.5, () => {
         const { risk } = crisisRisk();
         if (Math.random() < risk) caught(); else noguso();
       });
     } },
     { label: "😇 …あきらめる", fn: gameOver },
-  ], null, null, signs.join("／") + "。大通りや交番の近くは見つかりやすい。");
+  ], null, null, signs.join("／") + "。大通りや交番の近く、店の中は見つかりやすい。");
 }
 
 function caught() {
   S.endIcon = "🚓";
-  const { major, kobanD } = crisisRisk();
+  const { major, kobanD, kind } = crisisRisk();
   const msg = kobanD < 250 ? "👮「ちょっと君！ そこで何してるの！」<br>交番のおまわりさんに見つかった。年の瀬の取り調べが始まる…。"
+    : kind === "konbini" ? "🏪「お客様！？ ちょっ…店長ーー！！」<br>店員さんに見つかった。防犯カメラにもばっちり映っている…。"
+    : kind === "depart" ? "👮‍♂️「お客様、こちらで何を…」<br>巡回中の警備員に見つかった。バックヤードへ案内されていく…。"
     : major ? "📱 通行人の悲鳴。そしてスマホのシャッター音。<br>大通りは、あまりにも人が多すぎた。"
     : "🐕 犬の散歩中のおばあさんと、目が合った。<br>「…………」 ほどなくしてパトカーのサイレンが聞こえてきた。";
   finish(`<h2>🚨 見つかった…！</h2><p>${msg}</p><p>スコア <b>0</b>（🚓 通報）</p>`, unlockAch(["f_caught"], null));
@@ -703,14 +721,14 @@ function caught() {
 function noguso() {
   S.endIcon = "🌳";
   finish(`<h2>🌌 史上最高の快感</h2>
-    <p>${esc(S.edge.name || "名もない路地")}の物陰で、誰にも見られることなく、すべてを解き放った。<br>冬の澄んだ空気。遠くの除夜の鐘の練習。<br>人生でいちばんの開放感だった。（人としては何かを失った）</p>
+    <p>${crisisPlace().spot}で、誰にも見られることなく、すべてを解き放った。<br>冬の澄んだ空気。遠くの除夜の鐘の練習。<br>人生でいちばんの開放感だった。（人としては何かを失った）</p>
     <p>到着時の便意 <b>100%</b><br>スコア <b>1100</b>（1000 + 快感ボーナス 100）</p>`, unlockAch(["x_noguso"], null));
 }
 
 function gameOver() {
   const where = S.inside ? `${esc(S.inside.p.name)}の中` : `${esc(S.edge.name || "名もない路地")}の路上`;
   const ids = ["f_first"];
-  if (S.relax > 0) ids.push("f_front");
+  if (S.relax > 0 || S.crisisFront) ids.push("f_front");
   else if (S.inside) ids.push("f_inside");
   finish(`<h2>💥 …………。</h2>
     <p>${where}で、限界を迎えた。<br>年の瀬の東京に、静かな悲劇がひとつ。</p>
@@ -862,7 +880,7 @@ function tick() {
       if (S.prompt.countdown <= 0) choose(S.prompt.def);
     }
   } else if (isMoving()) walk(dt);
-  if (S.b >= 100) { if (S.mode === "walk") crisis(); else gameOver(); return; }
+  if (S.b >= 100) { crisis(); return; }
   renderHud();
 }
 setInterval(tick, 100);
