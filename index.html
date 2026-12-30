@@ -360,7 +360,7 @@ function askStartDir() {
     return { label: `${arrows[d]} ${d}へ${o.name ? `（${o.name}）` : ""}`, fn: () => { S.startPick = false; setEdge(s, o.to); log(`🚶 ${d}へ歩き出した。`); } };
   });
   S.startPick = true;
-  setPrompt("🧭 どっちへ歩き出す？", choices, null, null, "選ぶまで時間は止まっています。地図はもう一度無料で見られます。");
+  setPrompt("🧭 どっちへ歩き出す？", choices, null, null, "選ぶまで時間は止まっています。地図をもう一度見ると便意+5%。");
 }
 
 function restartSame() { startGame(); }
@@ -797,7 +797,7 @@ function emoIcon(e, me = false) {
   return L.divIcon({ className: "emo" + (me ? " me" : ""), html: e, iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 
-function openMap(free = !!S?.startPick) {
+function openMap(free = false) {
   if (!S || S.mode !== "walk" || S.crisis || S.mapOpen || S.busy) return;
   S.mapOpen = true; S.mapFree = free;
   $("mapTitle").textContent = free ? "📍 スタート地点（時間は止まっています・便意は上がりません）" : "📱 立ち止まって地図を確認中…（便意は待ってくれない）";
@@ -896,7 +896,7 @@ function renderHud() {
   $("speed").textContent = `🚶 時速${(speed() * 3.6).toFixed(1)}km`;
   $("dist").textContent = `👣 ${Math.round(S.dist)}m`;
   $("area").textContent = `📍 ${W.ward}`;
-  $("mapBtn").textContent = S.startPick ? "🗺️ 広い地図を見る（無料）" : "🗺️ 広い地図を見る（便意+5%）";
+  $("mapBtn").textContent = "🗺️ 広い地図を見る（便意+5%）";
   $("mapBtn").disabled = S.mode !== "walk" || !!S.crisis;
   updateMini();
   if (S.startPick) {
