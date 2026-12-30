@@ -54,7 +54,7 @@
   .small { font-size: .8rem; color: #777; }
   .wards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 8px 0; }
   #modal .wards button { margin: 0; padding: 8px 2px; font-size: .85rem; background: #5f7fa8; position: relative; }
-  #modal .wards button.cleared::after { content: "🚽"; position: absolute; top: -6px; right: -4px; font-size: .75rem; }
+  #modal .wards button.cleared::after { content: "🚽"; margin-left: 4px; font-size: .8rem; }
   #modal button.rnd { background: #d07a2a; font-size: 1.1rem; padding: 12px 20px; }
   #modal button.sub { background: #888; }
   .achList { display: grid; gap: 6px; }
@@ -151,6 +151,8 @@ const ACH = [
   { id: "f_first", e: "😇", t: "大人だって、もらす", d: "はじめての決壊", secret: true },
   { id: "f_front", e: "🚪", t: "あと一歩だった", d: "トイレを目の前にして決壊", secret: true },
   { id: "f_inside", e: "🏢", t: "館内放送で呼ばれそう", d: "建物の中で決壊", secret: true },
+  { id: "f_caught", e: "🚓", t: "年の瀬の取り調べ", d: "野糞が見つかって通報される", secret: true },
+  { id: "x_noguso", e: "🌌", t: "史上最高の快感", d: "誰にも見られずに野糞を成し遂げる", secret: true },
   { id: "w_5", e: "🗾", t: "5区の旅人", d: "5つの区で間に合う" },
   { id: "w_23", e: "👑", t: "23区トイレ制覇", d: "23区すべてで間に合う" },
 ];
@@ -215,7 +217,7 @@ way(${A})[highway~"^(trunk|primary|secondary|tertiary|unclassified|residential|l
 .r out body;
 .r >;
 out skel qt;
-(nwr(${A})[shop~"^(convenience|department_store|mall)$"];nwr(${A})[amenity=toilets][access!~"^(private|no|customers)$"];)->.p;
+(nwr(${A})[shop~"^(convenience|department_store|mall)$"];nwr(${A})[amenity=toilets][access!~"^(private|no|customers)$"];nwr(${A})[amenity=police];)->.p;
 .p out body bb;`;
     const data = await overpass(q);
     const w = buildWorld(data, ward, lat0, lon0);
@@ -228,7 +230,7 @@ function buildWorld(data, ward, lat0, lon0) {
   const cos0 = Math.cos((lat0 * Math.PI) / 180);
   const proj = (lat, lon) => ({ x: (lon - lon0) * 111320 * cos0, y: (lat - lat0) * 110540 });
   const unproj = (p) => [lat0 + p.y / 110540, lon0 + p.x / (111320 * cos0)];
-  const nodes = new Map(), adj = new Map(), pois = [];
+  const nodes = new Map(), adj = new Map(), pois = [], police = [];
   const roads = [];
   for (const e of data.elements) {
     if (e.type === "node" && e.lat !== undefined) nodes.set(e.id, proj(e.lat, e.lon));
@@ -238,6 +240,7 @@ function buildWorld(data, ward, lat0, lon0) {
     if (t.shop === "convenience") kind = "konbini";
     else if (t.shop === "department_store" || t.shop === "mall") kind = "depart";
     else if (t.amenity === "toilets") kind = "park";
+    else if (t.amenity === "police") kind = "police";
     if (!kind) continue;
     let p, rect = null;
     if (e.type === "node") p = proj(e.lat, e.lon);
@@ -246,6 +249,7 @@ function buildWorld(data, ward, lat0, lon0) {
       rect = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
       p = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     } else continue;
+    if (kind === "police") { police.push({ x: p.x, y: p.y, name: t.name || "交番" }); continue; }
     let name = t.name || t.brand || (kind === "park" ? "公衆トイレ" : KIND[kind].label);
     if (t.branch && !name.includes(t.branch)) name += ` ${t.branch}${t.branch.endsWith("店") ? "" : "店"}`;
     if (kind === "park" && !/トイレ|便所/.test(name)) name += "（トイレ）";
@@ -279,7 +283,7 @@ function buildWorld(data, ward, lat0, lon0) {
     const dd = Math.hypot(p.x, p.y) + (deg >= 3 ? 0 : deg === 2 ? 150 : 1e6) + (near ? 1e5 : 0);
     if (dd < sd) { sd = dd; start = id; }
   }
-  return { ward, lat0, lon0, nodes, adj, pois, start, unproj };
+  return { ward, lat0, lon0, nodes, adj, pois, police, start, unproj };
 }
 
 // ===== ゲーム開始 =====
@@ -292,7 +296,7 @@ function showIntro() {
     ・寒さ、段差、そして<b>トイレを前にした気のゆるみ</b>にも注意<br>
     ・便意が強いほど歩くのが遅くなる<br>
     ・周辺の地図は<b>5回だけ</b>見られる</p>
-    <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。100%になったら…おしまい。</p>
+    <p>🎯 <b>限界ギリギリでトイレに着くほど高得点</b>。外で100%になったら…最後の手段も。ただし見つかれば0点。</p>
     <p style="text-align:center"><button class="rnd" onclick="startNew()">🎲 23区のどこかへ（ランダム）</button></p>
     <p style="margin-bottom:0"><b>📍 区を選んでスタート</b></p>
     <div class="wards">${WARDS.map(([w]) => `<button class="${loadAch().wards.includes(w) ? "cleared" : ""}" onclick="startNew('${w}')">${w}</button>`).join("")}</div>
@@ -656,6 +660,53 @@ function success() {
     <p>到着時の便意 <b>${b.toFixed(1)}%</b><br>スコア <b>${score}</b>（${rank(b)}）</p>`, unlockAch(ids, W.ward));
 }
 
+// ===== 限界（屋外のみ）：野糞という最後の選択 =====
+function crisisRisk() {
+  const major = MAJOR.test(S.edge.hw || "") || /pedestrian/.test(S.edge.hw || "");
+  const kobanD = W.police.reduce((m, q) => Math.min(m, Math.hypot(q.x - S.pos.x, q.y - S.pos.y)), Infinity);
+  let risk = 0.72;
+  if (major) risk += 0.14;
+  if (kobanD < 100) risk += 0.2; else if (kobanD < 250) risk += 0.08;
+  return { risk: Math.min(0.98, risk), major, kobanD };
+}
+
+function crisis() {
+  S.b = 100; S.crisis = true; S.busy = null; S.relax = 0;
+  closeMap(true);
+  const { major, kobanD } = crisisRisk();
+  const signs = [];
+  if (major) signs.push("🚗 ここは人通りの多い大通りだ");
+  if (kobanD < 100) signs.push("👮 すぐそこに交番が見える…！");
+  else if (kobanD < 250) signs.push("👮 近くに交番があったはず…");
+  if (!signs.length) signs.push("🌙 人通りは少なそうだ");
+  log("🚨 限界だ！！ もう一歩も歩けない…！", "bad");
+  setPrompt("🚨 限界突破。もう、ここでするしかない…？", [
+    { label: "🌳 物陰で野糞する（見つかったら0点）", fn: () => {
+      setBusy("🌳 物陰にしゃがみこんだ…（誰も来ないで…）", 2.5, () => {
+        const { risk } = crisisRisk();
+        if (Math.random() < risk) caught(); else noguso();
+      });
+    } },
+    { label: "😇 …あきらめる", fn: gameOver },
+  ], null, null, signs.join("／") + "。大通りや交番の近くは見つかりやすい。");
+}
+
+function caught() {
+  S.endIcon = "🚓";
+  const { major, kobanD } = crisisRisk();
+  const msg = kobanD < 250 ? "👮「ちょっと君！ そこで何してるの！」<br>交番のおまわりさんに見つかった。年の瀬の取り調べが始まる…。"
+    : major ? "📱 通行人の悲鳴。そしてスマホのシャッター音。<br>大通りは、あまりにも人が多すぎた。"
+    : "🐕 犬の散歩中のおばあさんと、目が合った。<br>「…………」 ほどなくしてパトカーのサイレンが聞こえてきた。";
+  finish(`<h2>🚨 見つかった…！</h2><p>${msg}</p><p>スコア <b>0</b>（🚓 通報）</p>`, unlockAch(["f_caught"], null));
+}
+
+function noguso() {
+  S.endIcon = "🌳";
+  finish(`<h2>🌌 史上最高の快感</h2>
+    <p>${esc(S.edge.name || "名もない路地")}の物陰で、誰にも見られることなく、すべてを解き放った。<br>冬の澄んだ空気。遠くの除夜の鐘の練習。<br>人生でいちばんの開放感だった。（人としては何かを失った）</p>
+    <p>到着時の便意 <b>100%</b><br>スコア <b>1100</b>（1000 + 快感ボーナス 100）</p>`, unlockAch(["x_noguso"], null));
+}
+
 function gameOver() {
   const where = S.inside ? `${esc(S.inside.p.name)}の中` : `${esc(S.edge.name || "名もない路地")}の路上`;
   const ids = ["f_first"];
@@ -685,7 +736,7 @@ function finish(html, fresh = []) {
     const path = S.path.length ? S.path : [W.unproj(S.pos)];
     const line = L.polyline(path, { color: "#d0504a", weight: 5 }).addTo(endMap);
     L.marker(path[0], { icon: emoIcon("🚩") }).addTo(endMap);
-    L.marker(W.unproj(S.pos), { icon: emoIcon(S.b >= 100 ? "💥" : "🚽", true), zIndexOffset: 1000 }).addTo(endMap);
+    L.marker(W.unproj(S.pos), { icon: emoIcon(S.endIcon || (S.b >= 100 ? "💥" : "🚽"), true), zIndexOffset: 1000 }).addTo(endMap);
     endMap.fitBounds(line.getBounds().pad(0.3), { maxZoom: 17 });
   } catch {}
 }
@@ -697,7 +748,7 @@ function emoIcon(e, me = false) {
 }
 
 function openMap(free = !!S?.startPick) {
-  if (!S || S.mode !== "walk" || (!free && S.mapLeft <= 0) || S.mapOpen || S.busy) return;
+  if (!S || S.mode !== "walk" || S.crisis || (!free && S.mapLeft <= 0) || S.mapOpen || S.busy) return;
   if (!free) S.mapLeft--;
   S.mapOpen = true; S.mapFree = free;
   $("mapTitle").textContent = free ? "📍 スタート地点（時間は止まっています・回数に数えません）" : "📱 立ち止まって地図を確認中…（便意は待ってくれない）";
@@ -709,6 +760,7 @@ function openMap(free = !!S?.startPick) {
   }
   mapLayer.clearLayers();
   W.pois.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon(KIND[p.kind].emoji) }).bindTooltip(p.name).addTo(mapLayer));
+  W.police.forEach((p) => L.marker(W.unproj(p), { icon: emoIcon("👮") }).bindTooltip(p.name).addTo(mapLayer));
   if (S.path.length > 1) L.polyline(S.path, { color: "#d0504a", weight: 4 }).addTo(mapLayer);
   L.marker(W.unproj(S.pos), { icon: emoIcon("🧍", true), zIndexOffset: 1000 }).bindTooltip("いまここ", { permanent: true, direction: "top", offset: [0, -20] }).addTo(mapLayer);
   setTimeout(() => { gameMap.invalidateSize(); gameMap.setView(W.unproj(S.pos), 17); }, 50);
@@ -795,6 +847,10 @@ function tick() {
   last = now;
   if (!S || S.mode === "end") return;
   if (S.mapFree || S.startPick) { renderHud(); return; }
+  if (S.crisis) {
+    if (S.busy) { S.busy.left -= dt; if (S.busy.left <= 0) { const f = S.busy.then; S.busy = null; renderChoices(); f(); } }
+    renderHud(); return;
+  }
   S.rt += dt; S.gt += dt * K;
   updateBowel(dt);
   if (S.busy) {
@@ -806,7 +862,7 @@ function tick() {
       if (S.prompt.countdown <= 0) choose(S.prompt.def);
     }
   } else if (isMoving()) walk(dt);
-  if (S.b >= 100) { gameOver(); return; }
+  if (S.b >= 100) { if (S.mode === "walk") crisis(); else gameOver(); return; }
   renderHud();
 }
 setInterval(tick, 100);
